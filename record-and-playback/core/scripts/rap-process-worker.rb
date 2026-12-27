@@ -83,7 +83,7 @@ def process_archived_meetings(recording_dir)
       step_time = step_stop_time - step_start_time
 
       if File.directory?(process_dir)
-        IO.write("#{process_dir}/processing_time", step_time)
+        File.write("#{process_dir}/processing_time", step_time)
       end
 
       step_succeeded = (ret == 0 and File.exists?(processed_done))
