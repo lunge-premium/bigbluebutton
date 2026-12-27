@@ -1,4 +1,5 @@
 import React from 'react';
+import { sanitizeHtml } from '../../../../../../../../../utils/sanitize-html';
 import Styled from './styles';
 
 interface ChatMessageTextContentProps {
@@ -12,7 +13,7 @@ const ChatMessageTextContent: React.FC<ChatMessageTextContentProps> = ({
   return (
     <Styled.ChatMessage
       // eslint-disable-next-line react/no-danger
-      dangerouslySetInnerHTML={{ __html: text }}
+      dangerouslySetInnerHTML={{ __html: sanitizeHtml(text) }}
       data-test={dataTest}
     />
   );

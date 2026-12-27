@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { sanitizeHtml } from '../../../utils/sanitize-html';
 import { defineMessages, useIntl } from 'react-intl';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
@@ -116,8 +117,8 @@ const SessionDetails: React.FC<SessionDetailsProps> = (props) => {
         isFullWidth={isMobile || !(loginUrl || (formattedDialNum && formattedTelVoice))}
       >
         <div>
-          <Styled.WelcomeMessage dangerouslySetInnerHTML={{ __html: welcomeMessage }} />
-          <Styled.WelcomeMessage dangerouslySetInnerHTML={{ __html: welcomeMsgForModerators }} />
+          <Styled.WelcomeMessage dangerouslySetInnerHTML={{ __html: sanitizeHtml(welcomeMessage) }} />
+          <Styled.WelcomeMessage dangerouslySetInnerHTML={{ __html: sanitizeHtml(welcomeMsgForModerators) }} />
         </div>
         <div>
           {loginUrl && (

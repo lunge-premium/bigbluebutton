@@ -903,12 +903,14 @@
 						 * Markup based on Bruce Lawson's “Accessible HTML5 Video with JavaScripted captions”
 						 * http://dev.opera.com/articles/view/accessible-html5-video-with-javascripted-captions/
 						 */
-						var transcriptText = '';
+						acorn.$transcript.empty();
 						$(captions).each(function() {
-							transcriptText += '<span data-begin="' + parseInt(this.start, 10) + '" data-end=' + parseInt(this.end, 10) + '>' + this.content.replace("'","") + '</span>';
+							var $span = $('<span/>')
+								.attr('data-begin', parseInt(this.start, 10))
+								.attr('data-end', parseInt(this.end, 10))
+								.text(this.content.replace(/'/g, ''));
+							acorn.$transcript.append($span);
 						});
-						// append the generated markup
-						acorn.$transcript.html(transcriptText);
 						
 						// show caption
 						acorn.$caption.show();
@@ -1115,7 +1117,12 @@
 function parseSrt(data) {
     var srt = data.replace(/\r+/g, ''); // remove dos newlines
     srt = srt.replace(/^\s+|\s+$/g, ''); // trim white space start and end
-    srt = srt.replace(/<[a-zA-Z\/][^>]*>/g, ''); // remove all html tags for security reasons
+    var prevSrt;
+    do {
+        prevSrt = srt;
+        srt = srt.replace(/<[a-zA-Z\/][^>]*>/g, ''); // remove all html tags for security reasons
+    } while (srt !== prevSrt);
+    srt = srt.replace(/[<>]/g, '');
 
     // get captions
     var captions = [];

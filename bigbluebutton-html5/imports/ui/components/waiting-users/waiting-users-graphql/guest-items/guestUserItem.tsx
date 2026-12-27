@@ -1,4 +1,5 @@
 import React from 'react';
+import { sanitizeHtml } from '../../../../../utils/sanitize-html';
 import { defineMessages, useIntl } from 'react-intl';
 import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import Styled from '../styles';
@@ -115,7 +116,7 @@ const renderGuestUserItem = (
               &quot;
               {privateGuestLobbyMessage && privateGuestLobbyMessage !== ''
               // eslint-disable-next-line react/no-danger
-                ? <span dangerouslySetInnerHTML={{ __html: privateGuestLobbyMessage }} />
+                ? <span dangerouslySetInnerHTML={{ __html: sanitizeHtml(privateGuestLobbyMessage) }} />
                 : intl.formatMessage(intlMessages.emptyMessage)}
               &quot;
             </i>

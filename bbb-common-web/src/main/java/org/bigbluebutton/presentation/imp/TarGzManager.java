@@ -48,12 +48,18 @@ public class TarGzManager {
     }
 
     public static void decompress(S3Object s3Object, String destinationPath) throws IOException {
+        File destDir = new File(destinationPath).getCanonicalFile();
+        java.nio.file.Path destDirPath = destDir.toPath();
+
         try (GZIPInputStream gzipInputStream = new GZIPInputStream(s3Object.getObjectContent());
              TarArchiveInputStream tarInputStream = new TarArchiveInputStream(gzipInputStream)) {
 
             TarArchiveEntry tarEntry;
             while ((tarEntry = tarInputStream.getNextTarEntry()) != null) {
-                File outputFile = new File(destinationPath, tarEntry.getName());
+                File outputFile = new File(destDir, tarEntry.getName()).getCanonicalFile();
+                if (!outputFile.toPath().startsWith(destDirPath)) {
+                    throw new IOException("Blocked Zip Slip tar entry outside target directory: " + tarEntry.getName());
+                }
 
                 if (tarEntry.isDirectory()) {
                     if (!outputFile.exists() && !outputFile.mkdirs()) {
