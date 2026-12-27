@@ -1,3 +1,4 @@
+import { sanitizeHtml } from '../../../../utils/sanitize-html';
 import React, {
   useCallback,
   useContext,
@@ -204,7 +205,7 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
               aria-live="polite"
               data-test="guestMessage"
               // eslint-disable-next-line react/no-danger
-              dangerouslySetInnerHTML={{ __html: message }}
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(message) }}
             />
           </Styled.MessageContainer>
         )}
@@ -213,7 +214,7 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
             aria-live="polite"
             data-test="guestMessage"
             // eslint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: message }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(message) }}
           />
         )}
         {animate && (

@@ -1,3 +1,4 @@
+import { sanitizeHtml } from '../../../../utils/sanitize-html';
 import React, {
   useCallback,
   useEffect,
@@ -347,7 +348,7 @@ const GuestUsersManagementPanel: React.FC<GuestUsersManagementPanelProps> = ({
                 {
                   guestLobbyMessage && guestLobbyMessage !== ''
                   // eslint-disable-next-line react/no-danger
-                    ? <span dangerouslySetInnerHTML={{ __html: guestLobbyMessage }} />
+                    ? <span dangerouslySetInnerHTML={{ __html: sanitizeHtml(guestLobbyMessage) }} />
                     : intl.formatMessage(intlMessages.emptyMessage)
                 }
                 &quot;
