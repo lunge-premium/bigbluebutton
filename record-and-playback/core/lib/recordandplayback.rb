@@ -164,7 +164,7 @@ module BigBlueButton
     Net::HTTP.start(uri.host, uri.port) do |http|
       request = Net::HTTP::Get.new uri.request_uri
       http.request request do |response|
-        open output, 'w' do |io|
+        File.open(output, 'w') do |io|
           response.read_body do |chunk|
             io.write chunk
           end

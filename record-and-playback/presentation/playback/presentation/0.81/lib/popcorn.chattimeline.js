@@ -21,7 +21,7 @@ function sanitizeChatHTML(html) {
           }
           if (child.hasAttribute('href')) {
             var href = child.getAttribute('href').replace(/\s/g, '').toLowerCase();
-            if (href.startsWith('javascript:') || href.startsWith('data:')) {
+            if (href.startsWith('javascript:') || href.startsWith('data:') || href.startsWith('vbscript:')) {
               child.removeAttribute('href');
             }
           }

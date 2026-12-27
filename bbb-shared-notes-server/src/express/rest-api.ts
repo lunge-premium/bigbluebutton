@@ -147,21 +147,32 @@ const documentApi: DocumentApi = {
         case 'txt': {
           const fullHtmlToBeConvertedToPlainText = await exportDocumentToHtml(documentName);
           // Strip HTML tags to get plain text (emojis are preserved as Unicode characters)
-          const plainText = fullHtmlToBeConvertedToPlainText
-            .replaceAll(/<style(?=([^>]*))\1>(?:(?!<\/style>)[\s\S])*<\/style>/gi, '') // Remove style tags and content (ReDoS-safe)
-            .replaceAll(/<script(?=([^>]*))\1>(?:(?!<\/script>)[\s\S])*<\/script>/gi, '') // Remove script tags and content (ReDoS-safe)
-            .replaceAll(/<title(?=([^>]*))\1>(?:(?!<\/title>)[\s\S])*<\/title>/gi, '') // Remove title tags and content (ReDoS-safe)
+          let strippedHtml = fullHtmlToBeConvertedToPlainText;
+          let previousHtml: string;
+          do {
+            previousHtml = strippedHtml;
+            strippedHtml = strippedHtml
+              .replaceAll(/<style(?=([^>]*))\1>(?:(?!<\/style>)[\s\S])*<\/style>/gi, '') // Remove style tags and content (ReDoS-safe)
+              .replaceAll(/<script(?=([^>]*))\1>(?:(?!<\/script>)[\s\S])*<\/script>/gi, '') // Remove script tags and content (ReDoS-safe)
+              .replaceAll(/<title(?=([^>]*))\1>(?:(?!<\/title>)[\s\S])*<\/title>/gi, ''); // Remove title tags and content (ReDoS-safe)
+          } while (strippedHtml !== previousHtml);
+
+          const htmlEntities: Record<string, string> = {
+            '&nbsp;': ' ',
+            '&lt;': '<',
+            '&gt;': '>',
+            '&amp;': '&',
+            '&quot;': '"',
+            '&#39;': "'",
+          };
+
+          const plainText = strippedHtml
             .replaceAll(/<br\s*\/?>/gi, '\n') // Replace <br> with newline
             .replaceAll(/<\/?(p|div|h[1-6]|li|tr)[^>]*>/gi, '\n') // Replace block elements with newline
             .replaceAll('</ul>', '\n') // Add newline after lists
             .replaceAll('</ol>', '\n') // Add newline after ordered lists
             .replaceAll(/<(?=([^>]+))\1>/g, '') // Remove all remaining HTML tags (ReDoS-safe)
-            .replaceAll('&nbsp;', ' ') // Replace &nbsp; with space
-            .replaceAll('&lt;', '<') // Replace &lt; with <
-            .replaceAll('&gt;', '>') // Replace &gt; with >
-            .replaceAll('&amp;', '&') // Replace &amp; with &
-            .replaceAll('&quot;', '"') // Replace &quot; with "
-            .replaceAll('&#39;', "'") // Replace &#39; with '
+            .replaceAll(/&(?:nbsp|lt|gt|amp|quot|#39);/g, (entity) => htmlEntities[entity] ?? entity) // Decode HTML entities in a single pass
             .replaceAll(/\n\s*\n\s*\n/g, '\n\n') // Collapse multiple blank lines to max 2 newlines
             .trim();
 
