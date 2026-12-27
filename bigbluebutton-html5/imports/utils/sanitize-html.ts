@@ -10,31 +10,29 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
   code: new Set(['class']),
 };
 
+const UNSAFE_URL_SCHEME = /^(?:javascript|data|vbscript):/i;
+
 const isUnsafeUrl = (value: string): boolean => {
-  const normalized = value.replaceAll(/\s+/g, '').toLowerCase();
-  return (
-    normalized.startsWith('javascript:')
-    || normalized.startsWith('data:')
-    || normalized.startsWith('vbscript:')
-  );
+  const normalized = value.replaceAll(/\s+/g, '');
+  return UNSAFE_URL_SCHEME.test(normalized);
 };
 
 const sanitizeElement = (element: Element): void => {
   const tagName = element.tagName.toLowerCase();
   const allowedForTag = ALLOWED_ATTRS[tagName];
 
-  for (const attr of Array.from(element.attributes)) {
+  Array.from(element.attributes).forEach((attr) => {
     const attrName = attr.name.toLowerCase();
     if (!allowedForTag?.has(attrName) || (attrName === 'href' && isUnsafeUrl(attr.value))) {
       element.removeAttribute(attr.name);
     }
-  }
+  });
 };
 
 const sanitizeNode = (node: Node): void => {
-  for (const child of Array.from(node.childNodes)) {
+  Array.from(node.childNodes).forEach((child) => {
     if (child.nodeType !== Node.ELEMENT_NODE) {
-      continue;
+      return;
     }
 
     const el = child as Element;
@@ -50,12 +48,12 @@ const sanitizeNode = (node: Node): void => {
         }
         el.remove();
       }
-      continue;
+      return;
     }
 
     sanitizeElement(el);
     sanitizeNode(el);
-  }
+  });
 };
 
 export const sanitizeHtml = (html: string): string => {

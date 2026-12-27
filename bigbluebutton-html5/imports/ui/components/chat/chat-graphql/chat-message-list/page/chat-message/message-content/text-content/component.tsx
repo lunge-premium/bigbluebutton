@@ -1,5 +1,5 @@
 import React from 'react';
-import { sanitizeHtml } from '../../../../../../../../utils/sanitize-html';
+import { sanitizeHtml } from '../../../../../../../../../utils/sanitize-html';
 import Styled from './styles';
 
 interface ChatMessageTextContentProps {
