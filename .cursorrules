@@ -1,0 +1,4 @@
+# Lunge Platform Rules
+
+See `.cursor/rules/lunge-rules.mdc` and `AGENTS.md` for standards.
+Query `universal-context-mcp` tools on-demand for domain context and architecture.

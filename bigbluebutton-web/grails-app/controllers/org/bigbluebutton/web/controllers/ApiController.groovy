@@ -26,12 +26,12 @@ import groovy.xml.XmlSlurper
 import org.apache.commons.codec.binary.Base64
 import org.apache.commons.codec.digest.DigestUtils
 import org.apache.commons.io.FilenameUtils
-import org.apache.commons.lang3.RandomStringUtils
 import org.apache.commons.lang3.StringUtils
 import org.bigbluebutton.api.*
 import org.bigbluebutton.api.domain.GuestPolicy
 import org.bigbluebutton.api.domain.Meeting
 import org.bigbluebutton.api.domain.UserSession
+import org.bigbluebutton.api.service.DownloadResult
 import org.bigbluebutton.api.service.ServiceUtils
 import org.bigbluebutton.api.service.ValidationService
 import org.bigbluebutton.api.util.ParamsUtil
@@ -44,7 +44,6 @@ import org.bigbluebutton.web.services.turn.RemoteIceCandidate
 import org.bigbluebutton.web.services.turn.StunServer
 import org.bigbluebutton.web.services.turn.StunTurnService
 import org.bigbluebutton.web.services.turn.TurnEntry
-import org.codehaus.groovy.util.ListHashMap
 import org.json.JSONArray
 
 import jakarta.servlet.ServletRequest
@@ -225,12 +224,39 @@ class ApiController {
       newMeeting.setSharedNotesInitialContentJsonFromPayload(xmlModules.get("sharedNotesInitialContentJson").text())
     }
 
+    if(xmlModules.containsKey("sharedNotesInitialContentMarkdown")) {
+      newMeeting.setSharedNotesInitialContentMarkdownFromPayload(xmlModules.get("sharedNotesInitialContentMarkdown").text())
+    }
+
     ApiErrors errors = new ApiErrors()
 
+    // Strict client-settings override validation (test/staging only, off by default): reject the
+    // create call when the override (POST body or clientSettingsOverrideJsonUrl) contains
+    // unknown/malformed keys. The meeting is not created and nothing is passed to akka-apps.
+    if (paramsProcessorUtil.getClientSettingsOverrideStrictValidation()
+        && StringUtils.isNotEmpty(newMeeting.getOverrideClientSettings())) {
+      List<String> overrideIssues = paramsProcessorUtil.validateClientSettingsOverride(newMeeting.getOverrideClientSettings())
+      if (!overrideIssues.isEmpty()) {
+        log.warn("Rejecting create for meetingID [{}]: client settings override has issues {}", params.meetingID, overrideIssues)
+        errors.clientSettingsOverrideError(overrideIssues.join("; "))
+        respondWithErrors(errors)
+        return
+      }
+    }
+
     if (meetingService.createMeeting(newMeeting)) {
-      respondWithConference(newMeeting, null, null)
       // See if the request came with pre-uploading of presentation.
-      uploadDocuments(xmlModules, newMeeting, false);  //
+      // The meeting is already created and running, so a failure in the
+      // synchronous portion of the upload handling must not turn a successful
+      // creation into a 500 — log it and still respond with success (the actual
+      // download/processing runs async and reports its own failures).
+      try {
+        uploadDocuments(xmlModules, newMeeting, false);
+      } catch (Exception e) {
+        log.error("Failed to handle pre-uploaded presentations for meeting [${newMeeting.getInternalId()}]", e)
+      }
+
+      respondWithConference(newMeeting, null, null)
     } else {
       // Translate the external meeting id into an internal meeting id.
       String internalMeetingId = paramsProcessorUtil.convertToInternalMeetingId(params.meetingID);
@@ -671,7 +697,7 @@ class ApiController {
       } catch (Exception ignored) {}
     }
 
-    String sessionToken = RandomStringUtils.randomAlphanumeric(16).toLowerCase()
+    String sessionToken = Util.randomAlphanumeric(16).toLowerCase()
     log.debug "Session token: " + sessionToken
 
     UserSession us = new UserSession();
@@ -1172,7 +1198,8 @@ class ApiController {
       requestBody = StringUtils.isEmpty(requestBody) ? null : requestBody
 
       def xmlModules = processRequestXmlModules(requestBody)
-      if (uploadDocuments(xmlModules, meeting, true)) {
+      def uploadResult = uploadDocuments(xmlModules, meeting, true)
+      if (uploadResult == true) {
         withFormat {
           xml {
             render(text: responseBuilder.buildInsertDocumentResponse("Presentation is being uploaded", RESP_CODE_SUCCESS)
@@ -1180,6 +1207,19 @@ class ApiController {
           }
           '*' {
             render(text: responseBuilder.buildInsertDocumentResponse("Presentation is being uploaded", RESP_CODE_SUCCESS)
+                    , contentType: "text/xml")
+          }
+        }
+      } else if (uploadResult == "invalid_filename") {
+        withFormat {
+          xml {
+            render(text: responseBuilder.buildInsertDocumentResponse(
+                    "One or more documents could not be uploaded due to an invalid filename.", RESP_CODE_FAILED)
+                    , contentType: "text/xml")
+          }
+          '*' {
+            render(text: responseBuilder.buildInsertDocumentResponse(
+                    "One or more documents could not be uploaded due to an invalid filename.", RESP_CODE_FAILED)
                     , contentType: "text/xml")
           }
         }
@@ -1191,6 +1231,19 @@ class ApiController {
           }
           '*' {
             render(text: responseBuilder.buildInsertDocumentResponse("Presentation feature is disabled, ignoring.",
+                    RESP_CODE_FAILED), contentType: "text/xml")
+          }
+        }
+      } else {
+        withFormat {
+          xml {
+            render(text: responseBuilder.buildInsertDocumentResponse(
+                    "Request body must contain a presentation module with at least one document.",
+                    RESP_CODE_FAILED), contentType: "text/xml")
+          }
+          '*' {
+            render(text: responseBuilder.buildInsertDocumentResponse(
+                    "Request body must contain a presentation module with at least one document.",
                     RESP_CODE_FAILED), contentType: "text/xml")
           }
         }
@@ -1331,7 +1384,7 @@ class ApiController {
         String method = 'join'
         String externalMeetingId = validationService.encodeString(meeting.getExternalId())
         String fullName = validationService.encodeString(us.fullname)
-        ListHashMap<String, String> queryParameters = new ListHashMap<>();
+        LinkedHashMap<String, String> queryParameters = new LinkedHashMap<>();
         queryParameters.put("fullName", fullName);
         queryParameters.put("meetingID", externalMeetingId);
         queryParameters.put("role", us.role.equals(ROLE_MODERATOR) ? ROLE_MODERATOR : ROLE_ATTENDEE);
@@ -1347,7 +1400,7 @@ class ApiController {
           queryParameters.put("sessionName", params.sessionName);
         }
 
-        List<String> userdataBlocklistForViewers=Arrays.asList(paramsProcessorUtil.getGetJoinUrlUserdataBlocklist().split(","));
+        List<String> userdataBlocklistForViewers=Arrays.asList(paramsProcessorUtil.getGetJoinUrlUserdataBlocklist().split(",")).collect { it.trim() };
 
         boolean isModerator = us.role?.equals(ROLE_MODERATOR);
         boolean blockAllUserdataForViewers = userdataBlocklistForViewers.any { it.equalsIgnoreCase("all") };
@@ -1359,9 +1412,15 @@ class ApiController {
 
                   // For prefix userdata-
                   if (key.startsWith("userdata-")) {
+                    String userdataName = key - "userdata-"
+                    if (!userdataName.matches(/[A-Za-z0-9_.]+/)) {
+                      log.warn("Ignoring malformed userdata parameter in getJoinUrl request: [{}]", ParamsUtil.sanitizeString(key))
+                      return false
+                    }
+
                     if (isModerator && !meeting.isBreakout()) return true
                     if (blockAllUserdataForViewers) return false
-                    return !userdataBlocklistForViewers.contains(key - "userdata-")
+                    return !userdataBlocklistForViewers.any { it.equalsIgnoreCase(userdataName) }
                   }
 
                   return false
@@ -1371,7 +1430,7 @@ class ApiController {
 
         String httpQueryString = "";
         for(String parameterName : queryParameters.keySet()) {
-          httpQueryString += ( queryParameters.isEmpty() ? "?" : "&" ) + parameterName + "=" + validationService.encodeString(queryParameters.get(parameterName));
+          httpQueryString += ( queryParameters.isEmpty() ? "?" : "&" ) + validationService.encodeString(parameterName) + "=" + validationService.encodeString(queryParameters.get(parameterName));
         }
 
         String checksum = DigestUtils.sha1Hex(method + httpQueryString + validationService.getSecuritySalt())
@@ -1505,6 +1564,12 @@ class ApiController {
     }
   }
 
+  // The original-file download setting also governs a download requested by a
+  // document in create/insertDocument.
+  private static boolean documentDownloadable(Meeting conf, boolean requested) {
+    return requested && !conf.getDisabledFeatures().contains("downloadPresentationOriginalFile")
+  }
+
   private uploadDocuments(xmlModules, conf, isFromInsertAPI) {
     if (conf.getDisabledFeatures().contains("presentation")) {
       log.warn("Presentation feature is disabled.")
@@ -1567,7 +1632,7 @@ class ApiController {
     if (!xmlModules.containsKey("presentation")) {
       if (isFromInsertAPI) {
         log.warn("Insert Document API called without a payload - ignoring")
-        return;
+        return false;
       }
 
      if (hasPresentationUrlInParameter) {
@@ -1612,6 +1677,14 @@ class ApiController {
       presentationListHasCurrent = hasCurrent;
     }
 
+    // Filenames are validated synchronously (on the request thread) while the
+    // request is still in scope; the slow download/processing is only submitted
+    // afterwards. Collect the submissions and defer them so that, for
+    // insertDocument, an invalid filename can be reported as a failed response
+    // instead of being silently skipped.
+    def pendingPresentationTasks = []
+    boolean invalidFilenameFound = false
+
     listOfPresentation.eachWithIndex { document, index ->
       def Boolean isCurrent = false;
       def Boolean isRemovable = true;
@@ -1624,9 +1697,23 @@ class ApiController {
           if (document.current) {
             isDefaultPresentation = true
           }
-          downloadAndProcessDocument(presentationService.defaultUploadedPresentation, conf.getInternalId(),
-                  document.current /* default presentation */, '', false,
-                  true, isDefaultPresentation, isPreUploadedPresentationFromParameter);
+
+          // Validate the filename on the request thread; only then run the slow
+          // download and processing async for fast API responses
+          def defaultPresentationUrl = presentationService.defaultUploadedPresentation
+          def defaultPresFilename = resolvePresentationFilename(defaultPresentationUrl, '', false)
+          if (defaultPresFilename == null) {
+            log.error("Skipping default presentation: could not derive a valid filename from [${defaultPresentationUrl}]")
+            invalidFilenameFound = true
+          } else {
+            pendingPresentationTasks << {
+              presentationService.submitPresentationTask(conf.getInternalId(), "default presentation") {
+                downloadAndProcessDocument(defaultPresentationUrl, conf.getInternalId(),
+                        document.current /* default presentation */, defaultPresFilename, false,
+                        true, isDefaultPresentation, isPreUploadedPresentationFromParameter, isFromInsertAPI);
+              }
+            }
+          }
         } else {
           log.error "Default presentation could not be read, it is (" + presentationService.defaultUploadedPresentation + ")", "error"
         }
@@ -1640,7 +1727,11 @@ class ApiController {
           isRemovable = java.lang.Boolean.parseBoolean(document.@removable.toString());
         }
         if (!StringUtils.isEmpty(document.@downloadable.toString())) {
-          isDownloadable = java.lang.Boolean.parseBoolean(document.@downloadable.toString());
+          boolean downloadRequested = java.lang.Boolean.parseBoolean(document.@downloadable.toString())
+          isDownloadable = documentDownloadable(conf, downloadRequested)
+          if (downloadRequested && !isDownloadable) {
+            log.warn "Ignoring downloadable=true: downloadPresentationOriginalFile is disabled for meeting ${conf.getInternalId()}"
+          }
         }
         // The array has already been processed to let the first be the current. (This way it is
         // ensured that only one document is current)
@@ -1660,18 +1751,56 @@ class ApiController {
             log.debug("user provided filename: [${document.@filename}]");
             fileName = document.@filename.toString();
           }
-          downloadAndProcessDocument(document.@url.toString(), conf.getInternalId(), isCurrent /* default presentation */,
-                  fileName, isDownloadable, isRemovable, isDefaultPresentation, isPreUploadedPresentationFromParameter);
+
+          // Validate the filename on the request thread, where failures are still
+          // tied to the request; only then run the slow download and processing async
+          def documentUrl = document.@url.toString()
+          def presOrigFilename = resolvePresentationFilename(documentUrl, fileName, isPreUploadedPresentationFromParameter)
+          if (presOrigFilename == null) {
+            log.error("Skipping presentation [${documentUrl}]: could not derive a valid filename")
+            invalidFilenameFound = true
+          } else {
+            pendingPresentationTasks << {
+              presentationService.submitPresentationTask(conf.getInternalId(), documentUrl) {
+                downloadAndProcessDocument(documentUrl, conf.getInternalId(), isCurrent /* default presentation */,
+                        presOrigFilename, isDownloadable, isRemovable, isDefaultPresentation, isPreUploadedPresentationFromParameter, isFromInsertAPI);
+              }
+            }
+          }
         } else if (!StringUtils.isEmpty(document.@name.toString())) {
-          def b64 = new Base64()
-          def decodedBytes = b64.decode(document.text().getBytes())
-          processDocumentFromRawBytes(decodedBytes, document.@name.toString(),
-                  conf.getInternalId(), isCurrent, isDownloadable, isRemovable/* default presentation */, isDefaultPresentation);
+          // Validate the document name on the request thread; only then run the
+          // slow processing async
+          def documentName = resolvePresentationFilename(null, document.@name.toString(), false)
+          if (documentName == null) {
+            log.error("Skipping raw-bytes presentation: invalid document name [${document.@name}]")
+            invalidFilenameFound = true
+          } else {
+            def b64 = new Base64()
+            def decodedBytes = b64.decode(document.text().getBytes())
+
+            pendingPresentationTasks << {
+              presentationService.submitPresentationTask(conf.getInternalId(), documentName) {
+                processDocumentFromRawBytes(decodedBytes, documentName,
+                        conf.getInternalId(), isCurrent, isDownloadable, isRemovable/* default presentation */, isDefaultPresentation, isFromInsertAPI);
+              }
+            }
+          }
         } else {
           log.debug("presentation module config found, but it did not contain url or name attributes");
         }
       }
     }
+
+    // For insertDocument, reject the whole request if any document had an invalid
+    // filename so the caller reports a failure rather than a misleading SUCCESS.
+    // For create, invalid documents are just skipped (logged above) and meeting
+    // creation still proceeds with the valid ones.
+    if (isFromInsertAPI && invalidFilenameFound) {
+      log.warn("insertDocument rejected for meeting [${conf.getInternalId()}]: one or more documents had an invalid filename")
+      return "invalid_filename"
+    }
+
+    pendingPresentationTasks.each { it() }
     return true
   }
 
@@ -1690,9 +1819,10 @@ class ApiController {
   }
 
   private processDocumentFromRawBytes(bytes, presOrigFilename, meetingId, current, isDownloadable, isRemovable,
-                                  isDefaultPresentation) {
+                                  isDefaultPresentation, isFromInsertAPI) {
     def uploadFailed = false
     def uploadFailReasons = new ArrayList<String>()
+    long maxFileSize = paramsProcessorUtil.getMaxPresentationFileUpload()
 
     // Gets the name minus the path from a full fileName.
     // a/b/c.txt --> c.txt
@@ -1705,6 +1835,16 @@ class ApiController {
         log.debug("Upload failed. Invalid filename " + presOrigFilename)
       uploadFailReasons.add("invalid_filename")
       uploadFailed = true
+    } else if (bytes != null && bytes.length > maxFileSize) {
+      log.warn("Upload failed. File too large: ${bytes.length} bytes exceeds max ${maxFileSize} bytes for meeting=[${meetingId}], filename=[${presOrigFilename}]")
+      presId = Util.generatePresentationId(presFilename)
+      uploadFailReasons.add("file_too_large")
+      uploadFailed = true
+      if (isFromInsertAPI) {
+        meetingService.sendPresentationUploadMaxFilesizeMessage(
+                presId, "DEFAULT_PRESENTATION_POD", meetingId, presFilename,
+                "preupload-raw-authz-token", bytes.length, (int) Math.min(maxFileSize, Integer.MAX_VALUE))
+      }
     } else {
       String presentationDir = presentationService.getPresentationDir()
       presId = Util.generatePresentationId(presFilename)
@@ -1745,24 +1885,46 @@ class ApiController {
     }
   }
 
-  private downloadAndProcessDocument(address, meetingId, current, fileName, isDownloadable, isRemovable,
-                                 isDefaultPresentation, isPreUploadedPresentationFromParameter) {
-    log.debug("ApiController#downloadAndProcessDocument(${address}, ${meetingId}, ${fileName})");
-    String presOrigFilename;
-    if (StringUtils.isEmpty(fileName)) {
+  /**
+   * Derives and validates a presentation's original filename, either from the
+   * caller-provided name or from the last segment of the download address.
+   * Runs on the request thread, before the async download/processing task is
+   * submitted, so invalid filenames are detected while the request is still
+   * being handled. Returns null when no valid filename can be derived.
+   */
+  private String resolvePresentationFilename(address, String providedFilename, Boolean allowMissingExtension) {
+    String presOrigFilename
+    if (StringUtils.isEmpty(providedFilename)) {
       try {
-        presOrigFilename = URLDecoder.decode(address.tokenize("/")[-1], "UTF-8");
-      } catch (UnsupportedEncodingException e) {
-        log.error "Couldn't decode the uploaded file name.", e
-        invalid("fileNameError", "Cannot decode the uploaded file name")
-        return;
+        // Derive the name from the URL path only, dropping any query string or
+        // fragment (e.g. presigned S3 links carry ?X-Amz-... parameters that are
+        // not part of the filename), then percent-decode it.
+        String urlPath = new URL(address.toString()).getPath()
+        presOrigFilename = URLDecoder.decode(FilenameUtils.getName(urlPath), "UTF-8")
+      } catch (MalformedURLException | UnsupportedEncodingException | IllegalArgumentException e) {
+        log.error "Couldn't decode the uploaded file name from [${address}].", e
+        return null
       }
     } else {
-      presOrigFilename = fileName;
+      presOrigFilename = providedFilename
     }
+
+    String presFilename = FilenameUtils.getName(presOrigFilename)
+    String filenameExt = FilenameUtils.getExtension(presOrigFilename)
+    if (StringUtils.isEmpty(presFilename) || (StringUtils.isEmpty(filenameExt) && !allowMissingExtension)) {
+      log.error("Invalid presentation filename [${presOrigFilename}]")
+      return null
+    }
+    return presOrigFilename
+  }
+
+  private downloadAndProcessDocument(address, meetingId, current, presOrigFilename, isDownloadable, isRemovable,
+                                 isDefaultPresentation, isPreUploadedPresentationFromParameter, isFromInsertAPI) {
+    log.debug("ApiController#downloadAndProcessDocument(${address}, ${meetingId}, ${presOrigFilename})");
 
     def uploadFailed = false
     def uploadFailReasons = new ArrayList<String>()
+    long maxFileSize = paramsProcessorUtil.getMaxPresentationFileUpload()
 
     // Gets the name minus the path from a full fileName.
     // a/b/c.txt --> c.txt
@@ -1782,14 +1944,28 @@ class ApiController {
         def newFilename = Util.createNewFilename(presId, filenameExt)
         def newFilePath = uploadDir.absolutePath + File.separatorChar + newFilename
 
-        if(presDownloadService.savePresentation(meetingId, newFilePath, address)) pres = new File(newFilePath)
-        else {
-          log.error("Failed to download presentation=[${address}], meeting=[${meetingId}], fileName=[${fileName}]")
-          uploadFailReasons.add("failed_to_download_file")
-          uploadFailed = true
+        def downloadResult = presDownloadService.savePresentation(meetingId, newFilePath, address, maxFileSize)
+        switch (downloadResult) {
+          case DownloadResult.SUCCESS:
+            pres = new File(newFilePath)
+            break
+          case DownloadResult.TOO_LARGE:
+            log.warn("Upload failed. Downloaded file exceeded max ${maxFileSize} bytes for meeting=[${meetingId}], url=[${address}]")
+            uploadFailReasons.add("file_too_large")
+            uploadFailed = true
+            if (isFromInsertAPI) {
+              meetingService.sendPresentationUploadMaxFilesizeMessage(
+                      presId, "DEFAULT_PRESENTATION_POD", meetingId, presFilename,
+                      "preupload-download-authz-token", (int) Math.min(maxFileSize, Integer.MAX_VALUE), (int) Math.min(maxFileSize, Integer.MAX_VALUE))
+            }
+            break
+          default:
+            log.error("Failed to download presentation=[${address}], meeting=[${meetingId}], fileName=[${presOrigFilename}]")
+            uploadFailReasons.add("failed_to_download_file")
+            uploadFailed = true
         }
 
-        if (isPreUploadedPresentationFromParameter && filenameExt.isEmpty()) {
+        if (pres != null && isPreUploadedPresentationFromParameter && filenameExt.isEmpty()) {
           String fileExtension = SupportedFileTypes.detectFileExtensionBasedOnMimeType(pres)
           newFilename = Util.createNewFilename(presId, fileExtension)
           newFilePath = uploadDir.absolutePath + File.separatorChar + newFilename

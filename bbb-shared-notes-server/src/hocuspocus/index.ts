@@ -1,5 +1,5 @@
 import { Hocuspocus } from "@hocuspocus/server";
-import { meetingLockMap, connectionsMap, nextConnectionKey } from "../common/singleton";
+import { connectionsMap, nextConnectionKey } from "../common/singleton";
 import { ConnectionInfo } from "../common/type";
 import { extractMeetingId } from "./utils";
 import postgresqlDB from "./extensions/postgresql";
@@ -39,10 +39,10 @@ const hocuspocus = new Hocuspocus({
 
     const {
       userName,
-      userId,
       meetingId,
       intUserId,
       userHasNotesEnabled,
+      userIsCurrentlyOnline,
     } = userInformation;
 
     if (meetingId !== meetingIdFromClient) {
@@ -51,18 +51,21 @@ const hocuspocus = new Hocuspocus({
       return null;
     }
 
-    const isMeetingLocked = meetingLockMap.get(meetingId)?.viewerReadOnly;
+    // A valid session token does not imply current meeting membership.
+    if (!userIsCurrentlyOnline) {
+      const message = 'User is not a member of the meeting';
+      websocket.close(4001, message);
+      return null;
+    }
 
-    const isConnectionReadOnly = isMeetingLocked && !userHasNotesEnabled;
+    const isConnectionReadOnly = !userHasNotesEnabled;
     if (isConnectionReadOnly) {
       data.connectionConfig.readOnly = true;
     }
 
     const newConnection: ConnectionInfo = {
       meetingId,
-      userId,
       intUserId,
-      moderator: userInformation.userIsModerator,
       notesEnabled: userInformation.userHasNotesEnabled,
       websocket: websocket,
     }
@@ -75,7 +78,7 @@ const hocuspocus = new Hocuspocus({
         websocket,
         sessionToken,
         intUserId,
-        id: userId,
+        id: intUserId,
         role: role,
         name: userName,
         meetingId,
@@ -95,6 +98,7 @@ const hocuspocus = new Hocuspocus({
       intUserId = "SYSTEM";
       if (documentName.includes("__")) meetingId = extractMeetingId(documentName);
     }
+
     if (meetingId) {
       sender.send('sharedNotesUpdated', meetingId, { intUserId, documentName });
     } else {

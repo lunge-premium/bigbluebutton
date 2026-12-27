@@ -109,6 +109,10 @@ trait UserJoinedVoiceConfEvtMsgHdlr extends SystemConfiguration with HandlerHelp
     }
 
     def letUserEnter(state: MeetingState2x): MeetingState2x = {
+      val role = Users2x.findWithIntId(liveMeeting.users2x, msg.body.intId) match {
+        case Some(u) => u.role
+        case None    => Roles.VIEWER_ROLE
+      }
       val speechLocale = Users2x.findWithIntId(liveMeeting.users2x, msg.body.intId) match {
         case Some(u) => u.speechLocale
         case None    => ""
@@ -124,6 +128,7 @@ trait UserJoinedVoiceConfEvtMsgHdlr extends SystemConfiguration with HandlerHelp
         msg.body.callingWith,
         msg.body.callerIdName,
         msg.body.callerIdNum,
+        role = role,
         userColor,
         speechLocale,
         msg.body.muted,
@@ -185,7 +190,22 @@ trait UserJoinedVoiceConfEvtMsgHdlr extends SystemConfiguration with HandlerHelp
           letUserEnter(state)
         }
       } else {
-        // Regular users reach this point after being allowed to join
+        if (liveMeeting.voiceUserReconciler.isOrphanedVoiceJoin(liveMeeting, msg.body.intId)) {
+          // LiveKit/media usually reconns faster than the graphql side, so this is also how a
+          // returning user's voice session arrives. Admit it either way and let the media grants
+          // decide: a later user re-join will restore permissions, while an orphan will have none
+          // by default.
+          liveMeeting.voiceUserReconciler.fenceVoiceJoin(
+            liveMeeting,
+            outGW,
+            msg.body.intId,
+            msg.body.voiceUserId
+          )
+        } else {
+          // Guarantee that a returning voice user has the same permissions as before they left if
+          // they aren't orphaned.
+          liveMeeting.voiceUserReconciler.restorePermissions(liveMeeting, outGW, msg.body.intId)
+        }
         letUserEnter(state)
       }
     }

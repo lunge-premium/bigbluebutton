@@ -33,6 +33,64 @@ const getExportFilename = (extension: string): string => {
   return `document_${date}.${extension}`;
 };
 
+const IGNORED_HTML_TAGS = new Set(['style', 'script', 'title']);
+
+const HTML_ENTITIES: Record<string, string> = {
+  '&nbsp;': ' ',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&amp;': '&',
+  '&quot;': '"',
+  '&#39;': "'",
+};
+
+const findIgnoredTagEnd = (html: string, lowerHtml: string, start: number): number | null => {
+  const tagEnd = html.indexOf('>', start);
+  if (tagEnd === -1) {
+    return html.length;
+  }
+  const tagName = lowerHtml.slice(start + 1, tagEnd).trim().split(/[\s/>]/, 1)[0];
+  if (!IGNORED_HTML_TAGS.has(tagName)) {
+    return null;
+  }
+  const closeStart = lowerHtml.indexOf(`</${tagName}`, tagEnd + 1);
+  if (closeStart === -1) {
+    return html.length;
+  }
+  const closeEnd = html.indexOf('>', closeStart);
+  return closeEnd === -1 ? html.length : closeEnd + 1;
+};
+
+const stripIgnoredHtmlElements = (html: string): string => {
+  const lowerHtml = html.toLowerCase();
+  let result = '';
+  let i = 0;
+
+  while (i < html.length) {
+    const nextIndex = html[i] === '<' ? findIgnoredTagEnd(html, lowerHtml, i) : null;
+    if (nextIndex !== null) {
+      i = nextIndex;
+      continue;
+    }
+    result += html[i];
+    i += 1;
+  }
+
+  return result;
+};
+
+const htmlToPlainText = (html: string): string => {
+  return stripIgnoredHtmlElements(html)
+    .replaceAll(/<br\s*\/?>/gi, '\n')
+    .replaceAll(/<\/?(p|div|h[1-6]|li|tr)[^>]*>/gi, '\n')
+    .replaceAll('</ul>', '\n')
+    .replaceAll('</ol>', '\n')
+    .replaceAll(/<(?=([^>]+))\1>/g, '')
+    .replaceAll(/&(?:nbsp|lt|gt|amp|quot|#39);/g, (entity) => HTML_ENTITIES[entity] ?? entity)
+    .replaceAll(/\n\s*\n\s*\n/g, '\n\n')
+    .trim();
+};
+
 const documentApi: DocumentApi = {
   get: async (request, response) => {
     const documentName = Array.isArray(request.params.documentName)
@@ -147,23 +205,7 @@ const documentApi: DocumentApi = {
         case 'txt': {
           const fullHtmlToBeConvertedToPlainText = await exportDocumentToHtml(documentName);
           // Strip HTML tags to get plain text (emojis are preserved as Unicode characters)
-          const plainText = fullHtmlToBeConvertedToPlainText
-            .replaceAll(/<style(?=([^>]*))\1>(?:(?!<\/style>)[\s\S])*<\/style>/gi, '') // Remove style tags and content (ReDoS-safe)
-            .replaceAll(/<script(?=([^>]*))\1>(?:(?!<\/script>)[\s\S])*<\/script>/gi, '') // Remove script tags and content (ReDoS-safe)
-            .replaceAll(/<title(?=([^>]*))\1>(?:(?!<\/title>)[\s\S])*<\/title>/gi, '') // Remove title tags and content (ReDoS-safe)
-            .replaceAll(/<br\s*\/?>/gi, '\n') // Replace <br> with newline
-            .replaceAll(/<\/?(p|div|h[1-6]|li|tr)[^>]*>/gi, '\n') // Replace block elements with newline
-            .replaceAll('</ul>', '\n') // Add newline after lists
-            .replaceAll('</ol>', '\n') // Add newline after ordered lists
-            .replaceAll(/<(?=([^>]+))\1>/g, '') // Remove all remaining HTML tags (ReDoS-safe)
-            .replaceAll('&nbsp;', ' ') // Replace &nbsp; with space
-            .replaceAll('&lt;', '<') // Replace &lt; with <
-            .replaceAll('&gt;', '>') // Replace &gt; with >
-            .replaceAll('&amp;', '&') // Replace &amp; with &
-            .replaceAll('&quot;', '"') // Replace &quot; with "
-            .replaceAll('&#39;', "'") // Replace &#39; with '
-            .replaceAll(/\n\s*\n\s*\n/g, '\n\n') // Collapse multiple blank lines to max 2 newlines
-            .trim();
+          const plainText = htmlToPlainText(fullHtmlToBeConvertedToPlainText);
 
           // Set response headers
           response.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -219,9 +261,6 @@ const documentApi: DocumentApi = {
       if (error && typeof error === 'object' && 'message' in error) {
         if (error.message  === 'document_not_found') {
           return sendExportError(response, 404, 'Document not found');
-        }
-        else if (error.message  === 'document_empty') {
-          return sendExportError(response, 404, 'Document is empty');
         } else {
           logger.error('Error exporting document', { error: error.message, documentName });
           return sendExportError(response, 500, 'Failed to export document');

@@ -5,6 +5,7 @@ import Styled from './styles';
 import { PluginButtonIcon } from '/imports/ui/components/plugins/plugin-icon/styles';
 import ActionsDropdown from './actions-dropdown/container';
 import AudioCaptionsButtonContainer from '/imports/ui/components/audio/audio-graphql/audio-captions/button/component';
+import LocatedErrorBoundary from '/imports/ui/components/common/error-boundary/located-error-boundary/component';
 import ScreenshareButtonContainer from '/imports/ui/components/actions-bar/screenshare/container';
 import AudioControlsContainer from '../audio/audio-graphql/audio-controls/component';
 import JoinVideoOptionsContainer from '../video-provider/video-button/container';
@@ -25,6 +26,9 @@ const intlMessages = defineMessages({
     description: 'Aria-label for ActionsBar Section',
   },
 });
+
+// Hide the captions button rather than leaving error text in the toolbar
+const AudioCaptionsFallback = () => null;
 
 class ActionsBar extends PureComponent {
   constructor(props) {
@@ -47,11 +51,13 @@ class ActionsBar extends PureComponent {
                 buttonProps = {
                   key: `${plugin.type}-${plugin.id}`,
                   onClick: plugin.onClick,
-                  hideLabel: true,
-                  color: 'primary',
-                  size: 'lg',
-                  circle: true,
-                  label: plugin.tooltip,
+                  hideLabel: plugin.hideLabel !== false,
+                  color: plugin.color || 'primary',
+                  size: plugin.size || 'lg',
+                  circle: plugin.circle !== false,
+                  style: plugin.style,
+                  label: plugin.label || plugin.tooltip,
+                  tooltipLabel: plugin.tooltip,
                   dataTest: plugin.dataTest,
                 };
                 if (typeof plugin?.icon === 'string') {
@@ -219,7 +225,9 @@ class ActionsBar extends PureComponent {
           </Styled.Left>
           <Styled.Center>
             {this.renderPluginsActionBarItems(ActionsBarPosition.LEFT)}
-            <AudioCaptionsButtonContainer />
+            <LocatedErrorBoundary Fallback={AudioCaptionsFallback}>
+              <AudioCaptionsButtonContainer />
+            </LocatedErrorBoundary>
             <AudioControlsContainer />
             {shouldShowVideoButton && enableVideo
               ? (

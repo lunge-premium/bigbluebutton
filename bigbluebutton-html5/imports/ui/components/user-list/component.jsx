@@ -28,14 +28,16 @@ class UserList extends PureComponent {
       DarkModeIsEnabled,
       showBranding,
     } = this.props;
-    const logoUrl = DarkModeIsEnabled ? CustomDarkLogoUrl : CustomLogoUrl;
+    const defaultLogo = (typeof window !== 'undefined' && window.meetingClientSettings?.public?.app?.basename)
+      ? `${window.meetingClientSettings.public.app.basename}/images/netademix-logo.svg`
+      : 'images/netademix-logo.svg';
+    const logoUrl = (DarkModeIsEnabled ? CustomDarkLogoUrl : CustomLogoUrl) || defaultLogo;
 
     return (
       <Styled.UserList data-test="userListContainer">
         {
           showBranding
             && !compact
-            && logoUrl
             ? <CustomLogo CustomLogoUrl={logoUrl} /> : null
         }
         <UserContentContainer compact={compact} />

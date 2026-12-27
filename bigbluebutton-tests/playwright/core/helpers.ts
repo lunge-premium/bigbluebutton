@@ -1,7 +1,14 @@
 import { env } from 'node:process';
 import { format } from 'node:util';
 
-import { type Browser, type ConsoleMessage, expect, test, type TestInfo } from '@playwright/test';
+import {
+  type APIRequestContext,
+  type Browser,
+  type ConsoleMessage,
+  expect,
+  test,
+  type TestInfo,
+} from '@playwright/test';
 import axios, { AxiosResponse } from 'axios';
 // This is version 4 of chalk, not version 5, which uses ESM
 import * as chalk from 'chalk';
@@ -36,6 +43,7 @@ interface InitOptions {
   createParameter?: string;
   joinParameter?: string;
   testInfo?: TestInfo;
+  recordVideo?: boolean;
 }
 
 interface GetJoinUrlProp {
@@ -114,14 +122,52 @@ export function createMeetingUrl(createParameter?: string, customMeetingId?: str
   return url;
 }
 
-export function createMeetingPromise(createParameter?: string, customMeetingId?: string): Promise<AxiosResponse> {
+export function createMeetingPromise(
+  createParameter?: string,
+  customMeetingId?: string,
+  createModules?: string,
+): Promise<AxiosResponse> {
   const url = createMeetingUrl(createParameter, customMeetingId);
+  // Modules (e.g. clientSettingsOverride) travel in the POST body; the
+  // checksum covers the query string either way.
+  if (createModules !== undefined) {
+    return axios.post(url, createModules, {
+      adapter: 'http',
+      headers: { 'Content-Type': 'application/xml' },
+    });
+  }
   return axios.get(url, { adapter: 'http' });
 }
 
-export async function createMeeting(createParameter?: string, customMeetingId?: string): Promise<string> {
-  const promise = createMeetingPromise(createParameter, customMeetingId);
+export async function createMeeting(
+  createParameter?: string,
+  customMeetingId?: string,
+  createModules?: string,
+): Promise<string> {
+  const promise = createMeetingPromise(createParameter, customMeetingId, createModules);
   const response = await promise;
+  expect(response.status).toEqual(200);
+  const xmlResponse = await xml2js.parseStringPromise(response.data);
+  return xmlResponse.response.meetingID[0];
+}
+
+export async function endMeetings(request: APIRequestContext, meetingIDs: string[]): Promise<void> {
+  await Promise.all(meetingIDs.map((meetingID) => request.get(getApiCallUrl('end', { meetingID }))));
+}
+
+// Create a meeting sending an xml `<modules>` payload in the POST body (e.g.
+// sharedNotesInitialContentJson / sharedNotesInitialContentMarkdown). The checksum
+// only covers the query string, so createMeetingUrl still yields a valid URL.
+export async function createMeetingWithModules(
+  modulesXml: string,
+  createParameter?: string,
+  customMeetingId?: string,
+): Promise<string> {
+  const url = createMeetingUrl(createParameter, customMeetingId);
+  const response = await axios.post(url, modulesXml, {
+    adapter: 'http',
+    headers: { 'Content-Type': 'application/xml' },
+  });
   expect(response.status).toEqual(200);
   const xmlResponse = await xml2js.parseStringPromise(response.data);
   return xmlResponse.response.meetingID[0];
@@ -158,7 +204,7 @@ async function sanitizeLog(
   msg: ConsoleMessage,
   { colorize, drop_references }: { colorize?: boolean; drop_references?: boolean } = {},
 ): Promise<string> {
-  const args = await Promise.all(msg.args().map((itm) => itm.jsonValue()));
+  const args = await Promise.all(msg.args().map((itm) => itm.jsonValue().catch(() => String(itm))));
 
   // Handle cases where args[0] might be undefined or not a string
   if (!args[0] || typeof args[0] !== 'string') {
@@ -305,8 +351,8 @@ export async function initializePages(
   browser: Browser,
   initOptions?: InitOptions,
 ): Promise<void> {
-  const { isMultiUser, createParameter, joinParameter, testInfo } = initOptions || {};
-  const context = await browser.newContext();
+  const { isMultiUser, createParameter, joinParameter, testInfo, recordVideo } = initOptions || {};
+  const context = await browser.newContext(recordVideo ? { recordVideo: { dir: 'test-results/' } } : {});
   const page = await context.newPage();
   await testInstance.initModPage(page, { createParameter, joinParameter, testInfo });
   if (isMultiUser) await testInstance.initUserPage(context, { createParameter, joinParameter, testInfo });

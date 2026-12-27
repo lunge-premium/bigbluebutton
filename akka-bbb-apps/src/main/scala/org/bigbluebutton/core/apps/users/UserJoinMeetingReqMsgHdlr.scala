@@ -36,6 +36,7 @@ trait UserJoinMeetingReqMsgHdlr extends HandlerHelpers {
       val validationResult = for {
         _ <- checkIfUserGuestStatusIsAllowed(user)
         _ <- checkIfUserIsBanned(user)
+        _ <- checkIfUserAccessRevoked(user)
         _ <- checkIfUserEjected(user)
         _ <- checkIfUserLoggedOut(user)
         _ <- validateMaxParticipants(user)
@@ -118,6 +119,14 @@ trait UserJoinMeetingReqMsgHdlr extends HandlerHelpers {
     }
   }
 
+  private def checkIfUserAccessRevoked(user: RegisteredUser): Either[(String, String), Unit] = {
+    if (RegisteredUsers.isExtIdRevoked(liveMeeting.registeredUsers, user.externId)) {
+      Left(("User is not allowed to join", EjectReasonCode.PERMISSION_FAILED))
+    } else {
+      Right(())
+    }
+  }
+
   private def checkIfUserEjected(user: RegisteredUser): Either[(String, String), Unit] = {
     if (user.ejected) {
       Left(("User had ejected", EjectReasonCode.EJECT_USER))
@@ -164,7 +173,7 @@ trait UserJoinMeetingReqMsgHdlr extends HandlerHelpers {
 
   private def generateLivekitToken(regUser: RegisteredUser, liveMeeting: LiveMeeting) = {
     if (isUsingLiveKit(liveMeeting)) {
-      val grant = buildLiveKitTokenGrant(
+      val grant = HandlerHelpers.buildLiveKitTokenGrant(
         room = liveMeeting.props.meetingProp.intId,
         canPublish = true,
         canSubscribe = true,

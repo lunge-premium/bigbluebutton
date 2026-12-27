@@ -1,7 +1,10 @@
 import { expect } from '@playwright/test';
 
+import { UPLOAD_PDF_WAIT_TIME } from '../core/constants';
 import { elements as e } from '../core/elements';
 import { Page } from '../core/page';
+import { uploadSinglePresentation } from '../presentation/util';
+import { startScreenshare } from '../screenshare/util';
 import { MultiUsers } from '../user/multiusers';
 import { checkDefaultLocationReset, checkScreenshots } from './util';
 
@@ -250,5 +253,207 @@ export class Layouts extends MultiUsers {
     await this.userPage.waitAndClick(e.nextPageVideoPagination);
     await this.userPage.hasElementCount(e.webcamVideoItem, 2, 'should display 2 webcams for the attendee');
     await checkScreenshots(this, 'pagination should work for the attendees', 'video', 'pagination-second-page');
+  }
+
+  private async attachPageVideos() {
+    const testInfo = this.modPage.testInfo;
+    if (!testInfo) return;
+
+    // Register future video paths without closing anything — Playwright's fixture
+    // teardown closes the context, which writes the .webm files, and the reporter
+    // then finds them via these registered paths.
+    const modVideoPath = await this.modPage.page.video()?.path();
+    if (modVideoPath) {
+      testInfo.attachments.push({ name: 'Moderator screen recording', contentType: 'video/webm', path: modVideoPath });
+    }
+
+    const userVideoPath = this.userPage ? await this.userPage.page.video()?.path() : undefined;
+    if (userVideoPath) {
+      testInfo.attachments.push({ name: 'Attendee screen recording', contentType: 'video/webm', path: userVideoPath });
+    }
+  }
+
+  async unifiedLayoutMinimizeShowsTiles() {
+    // Wait for the whiteboard canvas to confirm the presentation is fully loaded and
+    // the minimize button is in an enabled/clickable state (isThereCurrentPresentation = true).
+    await this.modPage.waitForSelector(e.whiteboard);
+
+    await this.modPage.waitAndClick(e.minimizePresentation);
+    // Allow the server round-trip that triggers the race condition (layout push → GraphQL
+    // subscription → hasMeetingLayout: false→true → first useEffect re-fires) to settle.
+    await this.modPage.page.waitForTimeout(3000);
+
+    // Regression: the race condition reset presentationIsOpen=true for the presenter,
+    // hiding the camera dock. The moderator must see the camera dock after minimize.
+    await this.modPage.wasRemoved(
+      e.presentationContainer,
+      'presentation should remain hidden for moderator after the layout push settles in unified layout',
+    );
+    await this.modPage.hasElement(
+      e.restorePresentation,
+      'restore presentation button should be visible for moderator in unified layout after minimize',
+    );
+    await this.modPage.hasElement(
+      e.cameraDock,
+      'camera dock with participant tiles should be visible for moderator after minimizing in unified layout',
+    );
+
+    await this.attachPageVideos();
+  }
+
+  async unifiedLayoutRestoreClearsGridAvatars() {
+    await this.modPage.waitForSelector(e.whiteboard);
+    await this.userPage.waitAndClick(e.joinVideo);
+    await this.userPage.waitAndClick(e.startSharingWebcam);
+    await this.userPage.waitForSelector(e.leaveVideo);
+    const extraAttendees: Page[] = [];
+    for (let i = 2; i <= 9; i += 1) {
+      const attendeePage = await this.context.newPage();
+      const attendee = new Page(this.browser, attendeePage, this.modPage.testInfo);
+      // eslint-disable-next-line no-await-in-loop
+      await attendee.init(false, {
+        fullName: `Attendee${i}`,
+        meetingId: this.modPage.meetingId,
+      });
+      extraAttendees.push(attendee);
+    }
+
+    await this.modPage.waitAndClick(e.minimizePresentation);
+    await this.modPage.hasElementCount(
+      e.webcamVideoItem,
+      10,
+      'the minimized presentation should show all ten participants in the grid',
+    );
+
+    await this.modPage.waitAndClick(e.restorePresentation);
+    await this.modPage.page.waitForTimeout(3000);
+    await this.modPage.hasElementCount(
+      e.webcamVideoItem,
+      1,
+      'restoring the presentation should remove stale grid avatars and keep the shared webcam',
+    );
+    await this.modPage.wasRemoved(
+      `${e.webcamVideoItem}[data-video-type="grid"]`,
+      'restoring the presentation should remove every grid avatar',
+    );
+
+    const [departingAttendee] = extraAttendees;
+    await departingAttendee.logoutFromMeeting();
+    await this.modPage.hasElementCount(
+      e.webcamVideoItem,
+      1,
+      'a participant leaving while the presentation is open should not restore stale grid avatars',
+    );
+
+    const latePage = await this.context.newPage();
+    const lateAttendee = new Page(this.browser, latePage, this.modPage.testInfo);
+    await lateAttendee.init(false, {
+      fullName: 'LateAttendee',
+      meetingId: this.modPage.meetingId,
+    });
+    await this.modPage.hasElementCount(
+      e.webcamVideoItem,
+      1,
+      'a participant joining while the presentation is open should not restore stale grid avatars',
+    );
+
+    await this.modPage.waitAndClick(e.minimizePresentation);
+    await expect
+      .poll(async () => this.modPage.page.locator(`${e.webcamVideoItem}:visible`).count(), {
+        message: 'minimizing again should restore the participant grid',
+      })
+      .toBeGreaterThanOrEqual(9);
+    await this.modPage.waitAndClick(e.restorePresentation);
+    await this.modPage.page.waitForTimeout(3000);
+    await this.modPage.hasElementCount(e.webcamVideoItem, 1, 'restoring again should keep only the shared webcam');
+
+    await this.modPage.waitAndClick(e.joinAudio);
+    await this.modPage.joinMicrophone({ shouldUnmute: true });
+    await this.modPage.hasElementCount(
+      e.webcamVideoItem,
+      2,
+      'an audio-only speaking tile should remain next to the shared webcam over the open presentation',
+    );
+
+    await this.attachPageVideos();
+  }
+
+  private async pushLayoutToEveryone() {
+    await this.modPage.waitAndClick(e.optionsButton);
+    await this.modPage.waitAndClick(e.manageLayoutBtn);
+    await this.modPage.waitAndClick(e.customLayout);
+    await this.modPage.waitAndClickElement(e.updateEveryoneLayoutToggle);
+    await this.modPage.waitAndClick(e.updateLayoutBtn);
+    await this.modPage.closeAllToastNotifications();
+  }
+
+  async newPresenterPropagatesLocalPresentation(follower: Page) {
+    await this.modPage.waitForSelector(e.whiteboard);
+    await follower.waitForSelector(e.whiteboard);
+    await this.pushLayoutToEveryone();
+
+    // The presenter minimizes: a genuine change in the meeting layout, so the follower follows.
+    await this.modPage.waitAndClick(e.minimizePresentation);
+    await follower.wasRemoved(e.presentationContainer, 'the follower should follow the presenter minimize');
+
+    // The follower restores locally. Followers never propagate, so the meeting stays minimized.
+    await follower.waitAndClick(e.restorePresentation);
+    await follower.hasElement(e.presentationContainer, 'presentation should be restored for the follower');
+
+    // Once presenter, what the follower is showing becomes the meeting layout.
+    await this.modPage.waitAndClick(e.userListItem);
+    await this.modPage.waitAndClick(e.makePresenter);
+    await this.modPage.hasElement(
+      e.presentationContainer,
+      'the former presenter should follow the presentation shown by the new presenter',
+    );
+
+    // Closing shared content restores the new presenter's presentation state, which
+    // must be what it showed on becoming presenter, not a stale follower value.
+    await startScreenshare(follower);
+    await follower.waitAndClick(e.stopScreenSharing);
+    await follower.wasRemoved(e.screenShareVideo, 'screen share should stop for the new presenter');
+    await follower.hasElement(
+      e.presentationContainer,
+      'presentation should be restored for the new presenter after the screen share',
+    );
+    await this.modPage.hasElement(
+      e.presentationContainer,
+      'presentation should be restored for the former presenter after the screen share',
+    );
+
+    await this.attachPageVideos();
+  }
+
+  async autoReopenedPresentationSurvivesScreenshare() {
+    // Everyone joined with bbb_hide_presentation_on_join=true: the presentation starts minimized.
+    await this.modPage.hasElement(e.restorePresentation, 'presentation should start minimized for the presenter');
+    await this.userPage.hasElement(e.restorePresentation, 'presentation should start minimized for the viewer');
+    // The viewer follows the presenter's presentation state only while the layout is pushed.
+    await this.pushLayoutToEveryone();
+
+    // An upload reopens the presentation by itself, without Restore presentation.
+    await uploadSinglePresentation(this.modPage, e.uploadPresentationFileName, UPLOAD_PDF_WAIT_TIME);
+    await this.modPage.hasElement(
+      e.presentationContainer,
+      'the upload should reopen the presentation for the presenter',
+    );
+    await this.userPage.hasElement(e.presentationContainer, 'the upload should reopen the presentation for the viewer');
+
+    // Closing shared content returns to the presentation being shown before it,
+    // not to the minimized state of the join.
+    await startScreenshare(this.modPage);
+    await this.modPage.waitAndClick(e.stopScreenSharing);
+    await this.modPage.wasRemoved(e.screenShareVideo, 'screen share should stop for the presenter');
+    await this.modPage.hasElement(
+      e.presentationContainer,
+      'presentation should be shown again for the presenter after the screen share',
+    );
+    await this.userPage.hasElement(
+      e.presentationContainer,
+      'presentation should be shown again for the viewer after the screen share',
+    );
+
+    await this.attachPageVideos();
   }
 }

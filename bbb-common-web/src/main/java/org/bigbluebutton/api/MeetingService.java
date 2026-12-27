@@ -22,7 +22,6 @@ import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URI;
-import java.net.URL;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.*;
@@ -51,6 +50,8 @@ import org.bigbluebutton.api.service.impl.SharedNotesRedirectValidatorService;
 import org.bigbluebutton.api.util.ParsedPluginManifest;
 import org.bigbluebutton.api.util.PluginUtils;
 import org.bigbluebutton.api.service.RedirectFollowerService;
+import org.bigbluebutton.api.service.SecureUrlDownloader;
+import org.bigbluebutton.api.service.ValidatedUrl;
 import org.bigbluebutton.api2.IBbbWebApiGWApp;
 import org.bigbluebutton.api2.domain.UploadedTrack;
 import org.bigbluebutton.common2.redis.RedisStorageService;
@@ -68,7 +69,6 @@ import com.google.gson.Gson;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.util.stream.Collectors;
 
 import org.springframework.data.domain.*;
 
@@ -110,10 +110,12 @@ public class MeetingService implements MessageListener {
   private PresentationUrlDownloadService presDownloadService;
   private RedirectFollowerService redirectFollower;
   private SharedNotesRedirectValidatorService sharedNotesRedirectValidator;
+  private SecureUrlDownloader secureUrlDownloader;
+  private int maxSharedNotesInitialContentUrlPayloadSize;
 
   private IBbbWebApiGWApp gw;
 
-  private  HashMap<String, PresentationUploadToken> uploadAuthzTokens;
+  private final ConcurrentMap<String, PresentationUploadToken> uploadAuthzTokens;
 
   ObjectMapper objectMapper = new ObjectMapper();
 
@@ -121,7 +123,7 @@ public class MeetingService implements MessageListener {
     meetings = new ConcurrentHashMap<String, Meeting>(8, 0.9f, 1);
     sessions = new ConcurrentHashMap<String, UserSession>(8, 0.9f, 1);
     removedSessions = new ConcurrentHashMap<String, UserSessionBasicData>(8, 0.9f, 1);
-    uploadAuthzTokens = new HashMap<String, PresentationUploadToken>();
+    uploadAuthzTokens = new ConcurrentHashMap<String, PresentationUploadToken>();
   }
 
   public void addUserSession(String token, UserSession user) {
@@ -306,25 +308,35 @@ public class MeetingService implements MessageListener {
   }
 
   public Boolean authzTokenIsValid(String authzToken) { // Note we DO NOT expire the token
-    return uploadAuthzTokens.containsKey(authzToken);
+    return authzToken != null && uploadAuthzTokens.containsKey(authzToken);
   }
 
   public Boolean authzTokenIsValidAndExpired(String authzToken) {  // Note we DO expire the token
-    Boolean valid = uploadAuthzTokens.containsKey(authzToken);
-    expirePresentationUploadToken(authzToken);
-    return valid;
+    return consumePresentationUploadToken(authzToken) != null;
   }
 
   public PresentationUploadToken getPresentationUploadToken(String authzToken) {
-    if(uploadAuthzTokens.containsKey(authzToken)) {
-      return uploadAuthzTokens.get(authzToken);
-    } else {
-      return null;
-    }
+    if (authzToken == null) return null;
+    return uploadAuthzTokens.get(authzToken);
+  }
+
+  /**
+   * Atomically retrieves and expires a one-time presentation upload token.
+   */
+  public PresentationUploadToken consumePresentationUploadToken(String authzToken) {
+    if (authzToken == null) return null;
+    return uploadAuthzTokens.remove(authzToken);
   }
 
   public void sendPresentationUploadMaxFilesizeMessage(PresentationUploadToken presUploadToken, int uploadedFileSize, int maxUploadFileSize) {
     notifier.sendUploadFileTooLargeMessage(presUploadToken, uploadedFileSize, maxUploadFileSize);
+  }
+
+  public void sendPresentationUploadMaxFilesizeMessage(String presentationId, String podId, String meetingId,
+                                                       String filename, String authzToken,
+                                                       int uploadedFileSize, int maxUploadFileSize) {
+    notifier.sendUploadFileTooLargeMessage(presentationId, podId, meetingId, filename, authzToken,
+            uploadedFileSize, maxUploadFileSize);
   }
 
   private void removeUserSessionsFromMeeting(String meetingId) {
@@ -391,28 +403,33 @@ public class MeetingService implements MessageListener {
   }
 
   public ArrayList<Object> requestSharedNotesInitialContentFromUrl(String meetingId, String initialContentJsonUrl) {
-    ArrayList<Object> initialContent = new ArrayList<>();
-    if (!initialContentJsonUrl.isEmpty()) {
-      try {
-        String finalInitialContentJsonUrl = redirectFollower.followRedirect(
-                meetingId, initialContentJsonUrl, 0, initialContentJsonUrl, sharedNotesRedirectValidator, 6000
-        );
-
-        URL url = new URL(finalInitialContentJsonUrl);
-        String content;
-        try (BufferedReader in = new BufferedReader(new InputStreamReader(url.openStream()))) {
-          content = in.lines().collect(Collectors.joining("\n"));
-        }
-        initialContent = parseSharedNotesInitialContent(content);
-      } catch (MalformedURLException e) {
-        log.error(
-                "Malformed URL for sharedNotesInitialContentJsonUrl: [{}]", initialContentJsonUrl);
-      } catch (IOException e) {
-        log.error(
-                "Something went wrong while processing [{}]. Error: {}", initialContentJsonUrl, e.getMessage());
-      }
+    if (initialContentJsonUrl.isEmpty()) {
+      return new ArrayList<>();
     }
-    return initialContent;
+    String content = fetchUrlContent(meetingId, initialContentJsonUrl);
+    return parseSharedNotesInitialContent(content);
+  }
+
+  /**
+   * Fetches the content at the given URL using the DNS-pinned, security-validated fetch path
+   * (protocol allowlist, blocked/local host rules, and rebinding protection). Returns an empty
+   * string when validation fails, the request errors, or the payload exceeds the configured cap.
+   */
+  private String fetchUrlContent(String meetingId, String url) {
+    ValidatedUrl validatedUrl = redirectFollower.followRedirectSecure(
+            meetingId, url, 0, url, sharedNotesRedirectValidator, 6000
+    );
+
+    if (validatedUrl == null) {
+      log.error("Failed to validate and resolve URL [{}] for meeting [{}]", url, meetingId);
+      return "";
+    }
+
+    String content = secureUrlDownloader.downloadToString(
+            meetingId, validatedUrl, 6000, maxSharedNotesInitialContentUrlPayloadSize
+    );
+
+    return content != null ? content : "";
   }
 
   public ArrayList<Object> parseSharedNotesInitialContent(String content) {
@@ -428,6 +445,32 @@ public class MeetingService implements MessageListener {
     }
     if (initialContent == null) return new ArrayList<>();
     return initialContent;
+  }
+
+  public String getSharedNotesInitialContentMarkdown(Meeting m) {
+    String sharedNotesInitialContentMarkdownUrl = m.getSharedNotesInitialContentMarkdownUrl();
+
+    if (!sharedNotesInitialContentMarkdownUrl.isEmpty()) {
+      return requestSharedNotesInitialContentMarkdownFromUrl(m.getInternalId(), sharedNotesInitialContentMarkdownUrl);
+    }
+
+    // Raw markdown can arrive either as a create param or, for larger content, in the POST
+    // body via the `sharedNotesInitialContentMarkdown` xml module. The create param wins when
+    // both are present; the payload is the fallback (mirrors sharedNotesInitialContentJson).
+    String markdownFromParam = m.getSharedNotesInitialContentMarkdown();
+    if (markdownFromParam != null && !markdownFromParam.isEmpty()) {
+      return markdownFromParam;
+    }
+
+    String markdownFromPayload = m.getSharedNotesInitialContentMarkdownFromPayload();
+    return markdownFromPayload != null ? markdownFromPayload : "";
+  }
+
+  public String requestSharedNotesInitialContentMarkdownFromUrl(String meetingId, String initialContentMarkdownUrl) {
+    if (initialContentMarkdownUrl.isEmpty()) {
+      return "";
+    }
+    return fetchUrlContent(meetingId, initialContentMarkdownUrl);
   }
 
   public Map<String, Object> requestPluginManifests(Meeting m) {
@@ -561,6 +604,7 @@ public class MeetingService implements MessageListener {
 
       m.setPlugins(pluginsMap);
       m.setSharedNotesInitialContentJson(sharedNotesInitialContentMap);
+      m.setSharedNotesInitialContentMarkdown(getSharedNotesInitialContentMarkdown(m));
       handle(new CreateMeeting(m));
       return true;
     }
@@ -638,7 +682,7 @@ public class MeetingService implements MessageListener {
 
     gw.createMeeting(m.getInternalId(), m.getExternalId(), m.getParentMeetingId(), m.getName(), m.isRecord(),
             m.getTelVoice(), m.getDuration(), m.getAutoStartRecording(), m.getAllowStartStopRecording(),
-            m.getSharedNotesInitialContentJson(), m.getSharedNotesEditor(), m.getRecordFullDurationMedia(),
+            m.getSharedNotesInitialContentJson(), m.getSharedNotesInitialContentMarkdown(), m.getSharedNotesEditor(), m.getRecordFullDurationMedia(),
             m.getWebcamsOnlyForModerator(), m.getMultiUserWhiteboardEnabled(), m.getMeetingCameraCap(), m.getUserCameraCap(), m.getMaxPinnedCameras(),
             m.getCameraBridge(),
             m.getScreenShareBridge(),
@@ -654,7 +698,7 @@ public class MeetingService implements MessageListener {
             m.getMuteOnStart(), m.getAllowModsToUnmuteUsers(), m.getAllowModsToEjectCameras(), m.getMeetingKeepEvents(),
             m.breakoutRoomsParams, m.lockSettingsParams, m.getLoginUrl(), m.getLogoutUrl(), m.getCustomLogoURL(), m.getCustomDarkLogoURL(),
             m.getBannerText(), m.getBannerColor(), m.getGroups(), m.getDisabledFeatures(), m.getNotifyRecordingIsOn(),
-            m.getPresentationUploadExternalDescription(), m.getPresentationUploadExternalUrl(), m.getPlugins(),
+            m.getNotifyRecordingAppend(), m.getPresentationUploadExternalDescription(), m.getPresentationUploadExternalUrl(), m.getPlugins(),
             m.getHtml5PluginSdkVersion(), m.getOverrideClientSettings());
   }
 
@@ -794,6 +838,12 @@ public class MeetingService implements MessageListener {
     return m.getDisabledFeatures().contains("presentation");
   }
 
+  public boolean isMeetingWithDisabledFeature(String meetingId, String feature) {
+    // A feature counts as disabled unless the exact meeting is known and allows it.
+    Meeting m = meetingId == null ? null : meetings.get(meetingId);
+    return m == null || m.getDisabledFeatures().contains(feature);
+  }
+
   public String getRecordings2x(List<String> idList, List<String> states, Map<String, String> metadataFilters, String offset, String limit) {
     Pageable pageable = null;
     int o = -1;
@@ -892,16 +942,29 @@ public class MeetingService implements MessageListener {
       params.put(ApiParams.VOICE_BRIDGE, message.voiceConfId);
       params.put(ApiParams.DURATION, message.durationInMinutes.toString());
       params.put(ApiParams.RECORD, message.record.toString());
+      params.put(ApiParams.AUTO_START_RECORDING, message.autoStartRecording.toString());
+      params.put(ApiParams.ALLOW_START_STOP_RECORDING, message.allowStartStopRecording.toString());
       params.put(ApiParams.WELCOME, getMeeting(message.parentMeetingId).getWelcomeMessageTemplate());
       params.put(ApiParams.AUDIO_BRIDGE, message.audioBridge);
       params.put(ApiParams.CAMERA_BRIDGE, message.cameraBridge);
       params.put(ApiParams.SCREEN_SHARE_BRIDGE, message.screenShareBridge);
       params.put(ApiParams.NOTIFY_RECORDING_IS_ON,parentMeeting.getNotifyRecordingIsOn().toString());
+      params.put(ApiParams.NOTIFY_RECORDING_APPEND, parentMeeting.getNotifyRecordingAppend());
       params.put(ApiParams.DISABLED_FEATURES,String.join(",", message.disabledFeatures));
       params.put(ApiParams.GUEST_POLICY, GuestPolicy.ALWAYS_ACCEPT);
 
-      // Apply private chat lock settings from parent meeting to breakout room
+      // Apply lock settings from parent meeting to breakout room
       params.put(ApiParams.LOCK_SETTINGS_DISABLE_PRIVATE_CHAT, message.disablePrivChat.toString());
+      params.put(ApiParams.LOCK_SETTINGS_DISABLE_CAM, message.disableCam.toString());
+      params.put(ApiParams.LOCK_SETTINGS_DISABLE_MIC, message.disableMic.toString());
+      params.put(ApiParams.LOCK_SETTINGS_DISABLE_PUBLIC_CHAT, message.disablePubChat.toString());
+      params.put(ApiParams.LOCK_SETTINGS_DISABLE_NOTES, message.disableNotes.toString());
+      params.put(ApiParams.LOCK_SETTINGS_HIDE_USER_LIST, message.hideUserList.toString());
+      params.put(ApiParams.LOCK_SETTINGS_LOCK_ON_JOIN, message.lockOnJoin.toString());
+      params.put(ApiParams.LOCK_SETTINGS_LOCK_ON_JOIN_CONFIGURABLE, message.lockOnJoinConfigurable.toString());
+      params.put(ApiParams.LOCK_SETTINGS_HIDE_VIEWERS_CURSOR, message.hideViewersCursor.toString());
+      params.put(ApiParams.LOCK_SETTINGS_HIDE_VIEWERS_ANNOTATION, message.hideViewersAnnotation.toString());
+      params.put(ApiParams.WEBCAMS_ONLY_FOR_MODERATOR, message.webcamsOnlyForModerator.toString());
 
       Map<String, String> parentMeetingMetadata = parentMeeting.getMetadata();
 
@@ -913,6 +976,9 @@ public class MeetingService implements MessageListener {
       }
 
       Meeting breakout = paramsProcessorUtil.processCreateParams(params);
+
+      // breakout rooms inherit client settings override from the parent
+      breakout.setOverrideClientSettings(parentMeeting.getOverrideClientSettings());
 
       createMeeting(breakout, message.pluginProp);
 
@@ -997,7 +1063,7 @@ public class MeetingService implements MessageListener {
   }
 
   public void expirePresentationUploadToken(String usedToken) {
-    uploadAuthzTokens.remove(usedToken);
+    if (usedToken != null) uploadAuthzTokens.remove(usedToken);
   }
 
   public void addUserCustomData(String meetingId, String userID,
@@ -1149,7 +1215,14 @@ public class MeetingService implements MessageListener {
 
         if (! StringUtils.isEmpty(m.getMeetingEndedCallbackURL())) {
           String meetingEndedCallbackURL = m.getMeetingEndedCallbackURL();
-          callbackUrlService.handleMessage(new MeetingEndedEvent(m.getInternalId(), m.getExternalId(), m.getName(), meetingEndedCallbackURL));
+          try {
+            meetingEndedCallbackURL = new URIBuilder(new URI(meetingEndedCallbackURL))
+              .addParameter("recordingmarks", m.haveRecordingMarks() ? "true" : "false")
+              .addParameter("meetingID", m.getExternalId()).build().toURL().toString();
+            callbackUrlService.handleMessage(new MeetingEndedEvent(m.getInternalId(), m.getExternalId(), m.getName(), meetingEndedCallbackURL));
+          } catch (Exception e) {
+            log.error("Error in callback url={}", meetingEndedCallbackURL, e);
+          }
         }
       }
 
@@ -1464,7 +1537,13 @@ public class MeetingService implements MessageListener {
       }
     };
 
-    runExec.execute(task);
+    runExec.execute(() -> {
+      try {
+        task.run();
+      } catch (Exception e) {
+        log.error("Unexpected exception while processing {}", message.getClass().getSimpleName(), e);
+      }
+    });
   }
 
   public void processGuestPolicyChanged(GuestPolicyChanged msg) {
@@ -1647,6 +1726,14 @@ public class MeetingService implements MessageListener {
 
   public void setSharedNotesRedirectValidator(SharedNotesRedirectValidatorService sharedNotesRedirectValidator) {
     this.sharedNotesRedirectValidator = sharedNotesRedirectValidator;
+  }
+
+  public void setSecureUrlDownloader(SecureUrlDownloader secureUrlDownloader) {
+    this.secureUrlDownloader = secureUrlDownloader;
+  }
+
+  public void setMaxSharedNotesInitialContentUrlPayloadSize(int maxSharedNotesInitialContentUrlPayloadSize) {
+    this.maxSharedNotesInitialContentUrlPayloadSize = maxSharedNotesInitialContentUrlPayloadSize;
   }
 
 }

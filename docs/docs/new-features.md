@@ -143,6 +143,31 @@ To enable it, you would first need to install the optional package via
 At this point you can use it in a specific session by passing `sharedNotesEditor=blockNote` on the `/create` call.
 If you have made up your mind and would like to use it for all sessions, add the same line (`sharedNotesEditor=blockNote`) to `/etc/bigbluebutton/bbb-web.properties` and restart BigBlueButton via `$ sudo bbb-conf --restart`
 
+#### Import and export BlockNote shared notes as Markdown
+
+The BlockNote shared notes editor can now exchange content as Markdown (available in BigBlueButton 3.0.33). From the shared notes options menu, the presenter can choose **Import from Markdown**, which opens a dialog to either upload a Markdown file (drag-and-drop or file picker) or paste Markdown directly. The imported content can be **appended** to the existing notes (the default, so importing never destroys what is already there) or **replace** the whole document. Separately, an **Export notes as Markdown** option downloads the current notes as a `.md` file.
+
+Both options are **disabled by default** in BigBlueButton 3.0 so that a minor upgrade does not add new menu buttons unexpectedly. Enable either or both in `/etc/bigbluebutton/bbb-html5.yml` and restart with `sudo bbb-conf --restart`:
+
+```yaml
+public:
+  sharedNotes:
+    importMarkdownEnabled: true
+    exportMarkdownEnabled: true
+```
+
+These toggles only affect the BlockNote editor; they are ignored when Etherpad is used.
+
+Integrations can also seed a session's shared notes with Markdown at creation time using the `sharedNotesInitialContentMarkdown` / `sharedNotesInitialContentMarkdownUrl` create parameters (or a `sharedNotesInitialContentMarkdown` POST module). See the [Create API parameters](/development/api/#get-post-create) for details.
+
+<!-- TODO add screenshot of the Import from Markdown dialog (append/replace + file upload) -->
+
+#### Panopto videos can be shared as external video
+
+The **Share an external video** feature now includes a player for [Panopto](https://www.panopto.com/) recordings (available in BigBlueButton 3.0.33). Paste a Panopto viewer link of the form `https://<your-panopto-host>/Panopto/Pages/Viewer.aspx?id=<video-id>` and it plays inside the presentation area with the usual synchronization (play/pause, seek and playback rate are shared with the other participants), just like the YouTube and Vimeo players.
+
+The player is tenant-agnostic — any Panopto host works, including `*.panopto.com`, `*.panopto.eu` and self-hosted installations. Note that it loads the Panopto embed API from `https://developers.panopto.com`, so participants need to be able to reach that host, and the video must be viewable by them in Panopto (BigBlueButton does not proxy Panopto's own authentication).
+
 
 ### Engagement
 
@@ -182,6 +207,14 @@ Following the license change of Akka back in September 2022, we considered sever
 
 Administrators will appreciate that we now allow the passing of custom client settings through the meeting create API call. You no longer need separate servers to accommodate sessions requiring vastly different `settings.yml` configurations.
 
+#### Disable recording formats per meeting
+
+Integrations can now skip one or more enabled recording formats for a specific meeting by passing `meta_bbb-disable-recording-formats` on the `/create` call, for example `meta_bbb-disable-recording-formats=video,presentation`. Disabled formats are not processed or published. See the [Create API parameters](/development/api/#get-post-create) and [recording format customization](/administration/customize#install-additional-recording-processing-formats) docs for details.
+
+#### Custom text in the recording notification dialog
+
+Starting with BigBlueButton 3.0.36, integrations can append their own plain-text message to the recording notification dialog by passing `notifyRecordingAppend` on the `/create` call — for example a reference to an institution's recording policy. The text is shown after the standard description and only when the dialog itself is enabled with `notifyRecordingIsOn=true`; HTML is displayed as text, and breakout rooms inherit the value from their parent session. See the [Create API parameters](/development/api/#get-post-create) for details.
+
 #### Removal of Meteor and MongoDB
 
 For years, we have discussed internally the topic of replacing Meteor.js with other technologies in order to improve scalability, performance, etc. Over the last year, we have introduced several different new components to replace Meteor. These new components are: `bbb-graphql-server`, `bbb-graphql-middleware`, `bbb-graphql-actions`, PostgreSQL database, and the GraphQL server Hasura. As of BigBlueButton 3.0.0-beta.1, we are no longer using Meteor or MongoDB.
@@ -219,6 +252,10 @@ Everyone sees the margins and follows the presenter's point of view. If multi-us
 You can enable infinite whiteboard via `public.whiteboard.allowInfiniteWhiteboard` https://github.com/bigbluebutton/bigbluebutton/blob/v3.0.8/bigbluebutton-html5/private/config/settings.yml#L1047
 
 Note, circa BigBlueButton 3.0.19 Infinite Whiteboard recording support was finalized and therefore we drop the "experimental" flag from it.
+
+#### Session token removed from the client URL
+
+Starting with BigBlueButton 3.0.30, the HTML5 client removes the `sessionToken` query parameter from the browser address bar after loading, keeping it in session storage instead (and recovering it from there on page reload). This avoids presenters accidentally exposing their token while sharing their screen, and reduces the chance of confusing the client URL with a shareable join URL. The token is still passed on the initial redirect from `join`, so existing integrations are unaffected.
 
 ### Experimental
 
@@ -289,16 +326,47 @@ or the mailing lists.
 ### Upgraded components
 
 Under the hood, BigBlueButton 3.0 installs on Ubuntu 22.04 64-bit, and the following key components have been upgraded
-- Grails 7.0.8
-- Gradle 8.14.3
-- Groovy 4.0.21
-- Spring 6.2.11
-- Spring Boot 3.5.14
+- Grails 8.0.0
+- Gradle 9.8.1
+- Groovy 5.1.3
+- Java 21
+- Spring 7.0.11
+- Spring Boot 4.1.1
+- Tomcat 11.0.29 (embedded in bbb-web)
+- FreeSWITCH 1.11.4 (the 1.11 line since BigBlueButton 3.0.36; earlier 3.0 releases shipped a patched 1.10.12)
+
+The bbb-web stack (Grails, Gradle, Groovy, Spring, Spring Boot and Tomcat) was upgraded in BigBlueButton 3.0.40; earlier 3.0 releases shipped Grails 7.0.12, Gradle 8.14.3, Groovy 4.0.21, Spring 6.2.19, Spring Boot 3.5.16 and Tomcat 10.1.
+
+#### bbb-web on Grails 8: what changes for integrations and administrators
+
+- Grails 8 can add four browser security headers to every bbb-web response (`X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-XSS-Protection: 0`). On 3.0 they are off, so responses stay as they were on Grails 7. To turn them on, set `grails.security.headers.enabled=true` in `/etc/bigbluebutton/bbb-web.properties` and restart bbb-web (`sudo systemctl restart bbb-web`); joining a meeting from a page on another site keeps working either way, only a page rendered by bbb-web itself, such as an API response, can no longer be shown inside a frame on another site.
+- A request for a URL under `/bigbluebutton/` that no API call handles is still answered with 404, but the body is JSON instead of the XML `<Map>` document Grails 7 produced.
+- Without a CORS configuration (the default; the cluster-proxy setup configures one), a cross-origin preflight request is answered with 200 and no `Access-Control-*` headers instead of 403, and responses no longer carry `Vary: Origin`. Neither version grants cross-origin access.
+- A request with more than 10000 parameters is answered with an HTTP 500 page by the embedded Tomcat; Tomcat 10.1 ignored the parameters beyond the limit.
+- Sent directly to port 8090 (nginx answers 413 for bodies above 1 MB before that), a form POST larger than Tomcat's 2 MB limit is answered with an HTTP 500 page instead of an API error.
+- bbb-web does not start while `grails.controllers.upload.maxFileSize` or `grails.controllers.upload.maxRequestSize` is set in `/usr/share/bbb-web/WEB-INF/classes/application.properties`, for example from an older copy of that file put back by a post-installation routine; the packaged file uses `spring.servlet.multipart.max-file-size` and `max-request-size` instead. The old keys in `/etc/bigbluebutton/bbb-web.properties` are ignored.
+- If a `systemd` override of `bbb-web.service` replaces `ExecStart`, update it to launch with `-cp .` as the packaged unit does. With the previous classpath (`-cp WEB-INF/lib/*:/:WEB-INF/classes/:.`) bbb-web on Grails 8 never finishes starting and nginx answers 502.
 
 For full details on what is new in BigBlueButton 3.0, see the release notes.
 
 
 Recent releases:
+- [3.0.43](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.43)
+- [3.0.42](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.42)
+- [3.0.41](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.41)
+- [3.0.40](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.40)
+- [3.0.39](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.39)
+- [3.0.38](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.38)
+- [3.0.37](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.37)
+- [3.0.36](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.36)
+- [3.0.35](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.35)
+- [3.0.34](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.34)
+- [3.0.33](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.33)
+- [3.0.32](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.32)
+- [3.0.31](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.31)
+- [3.0.30](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.30)
+- [3.0.29](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.29)
+- [3.0.28](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.28)
 - [3.0.27](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.27)
 - [3.0.26](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.26)
 - [3.0.25](https://github.com/bigbluebutton/bigbluebutton/releases/tag/v3.0.25)
@@ -361,6 +429,8 @@ The functionality Select Random User which used to be part of the BigBlueButton 
 We removed the built-in typed captions support given that we support several options for automatic captions which seem to be much more popular.
 We implemented a plugin for typed captions - [Typed captions plugin](https://github.com/bigbluebutton/bbb-plugin-typed-captions) which you could use instead.
 
+With this change, `captions` is no longer a valid `disabledFeatures` value. It has had no effect since BBB 3.0.0; only the documentation and the `bigbluebutton.properties` comment still listed it. A server that still sets it keeps working: the value is accepted and ignored. Use `liveTranscription` to disable automatic transcription, and `pluginManifests` to choose which plugins (such as typed captions) load in a session.
+
 #### Removed userStatus
 
 The `userStatus` feature was replaced by `userReaction`. They were vastly overlapping, causing some confusion when using and maintaining.
@@ -383,6 +453,21 @@ In BigBlueButton 2.6.17/2.7.5/3.0.0-alpha.5 we added a new configuration propert
 
 In BigBlueButton 3.0.0-alpha.5 we replaced the JOIN parameter `defaultLayout` with the JOIN parameter `userdata-bbb_default_layout`. If none provided the `meetingLayout` (passed on CREATE) will be used. If none passed, and if none passed there, the `defaultMeetingLayout` from bbb-web will be used.
 
+#### Added new setting to control guest lobby waiting queue position
+
+- Client settings.yml: `showGuestLobbyWaitingQueuePosition`. Defaults to `true`
+
+#### Added new settings to enable Markdown import/export in shared notes
+
+- Client settings.yml: `public.sharedNotes.importMarkdownEnabled`. Defaults to `false`. When `true`, presenters see an **Import from Markdown** option in the BlockNote shared notes menu.
+- Client settings.yml: `public.sharedNotes.exportMarkdownEnabled`. Defaults to `false`. When `true`, an **Export notes as Markdown** option is shown in the BlockNote shared notes menu.
+
+#### Added new setting to tune the slide-change image swap
+
+- Client settings.yml: `public.whiteboard.slideSwapDecodeTimeoutMs`. Defaults to `250` (milliseconds). Added in BigBlueButton 3.0.33.
+
+On a slide change the client waits, up to this bound, for the new slide's image to finish decoding before swapping the visible page — which removes the white flash that used to appear between slides. A cached or fast-loading slide resolves well within the bound; if the image takes longer, the swap proceeds anyway (the pre-3.0.33 behaviour, including the white flash) rather than leaving the toolbar and zoom controls on a stale slide. Raise it only if your presentations are served slowly enough that the flash is still visible, and keep in mind that a larger value delays the slide change itself by the same amount.
+
 #### Added new setting and userdata to allow skipping echo test if session has valid input/output devices stored
 
 - Client settings.yml: `skipEchoTestIfPreviousDevice`. Defaults to `false`
@@ -400,6 +485,60 @@ In BigBlueButton 2.7.5/3.0.0-alpha.5 we stopped propagating the events.xml event
 #### Replaced all user facing instances of "meeting" with the word "session"
 
 The word "session" is more generic and encompasses both educational and work contexts. Up until BigBlueButton 3.0 we were using the two keywords interchangeably. Moving forward we are preferring to use "session".
+
+#### Upgrade to Java 21
+
+Starting with BigBlueButton 3.0.36 the JVM components build and run on Java 21 (previously Java 17). The `bbb-web` package now depends on `openjdk-21-jdk`, and `bbb-apps-akka` and `bbb-fsesl-akka` require a Java 21 runtime, so upgrading the packages pulls Java 21 in automatically — the `bbb-web` post-install step also switches the system default with `update-java-alternatives -s java-1.21.0-openjdk-amd64`. Java 21 is available from the standard Ubuntu 22.04 repositories, so no additional apt source is needed.
+
+If you build from source, install `openjdk-21-jdk-headless` and point `JAVA_HOME` at `/usr/lib/jvm/java-21-openjdk-amd64`. The build tooling moved to sbt 1.10.7 at the same time; see the [Development Guide](/development/guide) for the full setup.
+
+#### New optional package: bbb-playback-presentation-legacy
+
+The players for recordings made with BigBlueButton 0.81 and 0.9 (served under `/playback/presentation/0.81/` and `/playback/presentation/0.9.0/`) moved out of `bbb-playback-presentation` into the new `bbb-playback-presentation-legacy` package, together with the redirect from the unversioned `/playback/presentation/playback.html` link. Recordings made by any current version use the 2.3 player from `bbb-playback`, so a default install no longer ships the old players, and links to them answer 404.
+
+It is an **optional** package, not a dependency of the `bigbluebutton` meta-package. If you migrated recordings from those versions and still need to play them, install it with
+
+`$ sudo apt install bbb-playback-presentation-legacy`
+
+See [Play recordings made with BigBlueButton 0.81 or 0.9](/administration/customize#play-recordings-made-with-bigbluebutton-081-or-09) for details.
+
+#### Legacy `/ws` SIP-over-WebSocket endpoint removed
+
+Starting with BigBlueButton 3.0.37 the `bbb-html5` package no longer ships `/usr/share/bigbluebutton/nginx/sip.nginx`, the nginx `/ws` location that proxied SIP-over-WebSocket traffic to FreeSWITCH for the long-deprecated in-browser SIP.js audio path. The file is absent on new installs and is deleted on upgrade, and `bbb-conf --check` no longer inspects it or reports `sipjsHackViaWs`. Audio through bbb-webrtc-sfu (the default) and LiveKit is unaffected.
+
+A local override at `/etc/bigbluebutton/nginx/sip.nginx` is left in place and reinstates the endpoint; the package upgrade prints a warning when it finds one. See [Legacy FreeSWITCH SIP-over-WebSocket endpoint](/administration/customize#legacy-freeswitch-sip-over-websocket-endpoint-ws) for details.
+
+#### Added new setting to turn off away status notes in the public chat
+
+- Client settings.yml: `public.chat.announceUserAwayStatusInChat`. Defaults to `true`. Added in BigBlueButton 3.0.40.
+
+When a user sets themselves away or back to active, a note is added to the public chat. To stop these notes in every session, set the value to `false` in `/etc/bigbluebutton/bbb-html5.yml` and restart BigBlueButton (`sudo bbb-conf --restart`); to stop them in a single session, set it in a [client settings override](/development/api#clientsettingsoverride) on the create call. The away icon on the user's avatar is not affected. `public.chat.announcePresenterChangeInChat` does the same for the note announcing a new presenter.
+
+#### Configurable whiteboard annotation types
+
+Added in BigBlueButton 3.0.43. The bbb-apps-akka package has a new configuration property under `whiteboard` called `allowedAnnotationTypes`. It lists the whiteboard shape types the server accepts, stores and broadcasts; annotations of any other type are discarded. The default covers the shape types the bundled client can produce, so no action is needed unless you run a customized client or a plugin that contributes its own shape type — in which case add that type to the list in `/etc/bigbluebutton/bbb-apps-akka.conf` and restart BigBlueButton. A configured list replaces the default rather than extending it. See [Change which whiteboard shape types the server accepts](/administration/customize#change-which-whiteboard-shape-types-the-server-accepts).
+
+Two related behaviour changes ship with it. The server now rejects the `video` shape type, which the HTML5 client still permits, so a video inserted on the whiteboard is drawn for its author but not shared or recorded. And annotations carrying a link that is not an `http://` or `https://` URL are rejected; the whiteboard's own link editor only ever produces `https://` URLs, so this does not affect normal use.
+
+#### Recordings archived by their own worker
+
+Added in BigBlueButton 3.0.43. Archiving a meeting's recording moved from `bbb-rap-resque-worker` to a new `bbb-rap-archive-worker` service, so a meeting is archived as soon as it ends instead of waiting for the recordings already being processed. `bbb-rap-resque-worker` still processes and publishes the recordings and keeps meeting events. The upgrade enables the new service and starts it if `bbb-rap-resque-worker` is running; `bbb-conf --status` and `bbb-record --list` show both.
+
+Two things follow for servers with customized recording workers:
+
+- A cron job that stops `bbb-rap-resque-worker` to restrict the processing hours no longer holds back archiving.
+- Raise `COUNT` on `bbb-rap-resque-worker` only, as described in [Increase the number of recording workers](/administration/customize#increase-the-number-of-recording-workers). `bbb-rap-archive-worker` must keep a single worker, because two archives of the same meeting must not run at the same time.
+
+#### Prometheus metrics from bbb-graphql-server
+
+Added in BigBlueButton 3.0.43. bbb-graphql-server (Hasura) now serves Prometheus metrics at `GET /v1/metrics`. The endpoint requires the header `Authorization: Bearer <secret>`, with the secret the package generates on install in `/etc/default/bbb-graphql-server-metrics-secret` (readable by root only, as `HASURA_GRAPHQL_METRICS_SECRET`). Without that file every request is refused. Each `bbb-graphql-server@` instance serves its own metrics on its port, `8085` by default, so query it from the server itself, for example:
+
+```bash
+$ SECRET=$(sudo sed -n 's/^HASURA_GRAPHQL_METRICS_SECRET=//p' /etc/default/bbb-graphql-server-metrics-secret)
+$ curl -s -H "Authorization: Bearer $SECRET" http://127.0.0.1:8085/v1/metrics
+```
+
+The secret can be changed at any time in that file; restart BigBlueButton afterwards.
 
 ### Changes to events.xml
 
@@ -424,12 +563,15 @@ Modified/added events
 - `pdfToSvgTimeout` removed in BBB 3.0.13
 - `pngCreationWait` removed in BBB 3.0.13
 - `maxConversionTime` removed in BBB 3.0.15
+- `pageTokenSecret` and `beans.presentationService.pageTokenSecret` removed in BBB 3.0.43 — bbb-web makes a new key for the presentation page tokens each time it starts, so there is nothing to configure. A page token is only checked for a session of the bbb-web that issued it, and sessions end when bbb-web restarts, so a fixed key kept nothing working. The upgrade removes both from `/etc/bigbluebutton/bbb-web.properties`. If either is written there again, for example by a configuration-management template, bbb-web ignores it and logs a warning at start, and `bbb-conf --check` lists it for removal.
+  - If you customized `/usr/share/bbb-web/WEB-INF/classes/spring/resources.xml` in place, take the packaged file's `pageTokenKey` bean and its two `ref="pageTokenKey"` references in place of the `${pageTokenSecret}` values.
 
 #### Value changed
 - `defaultHTML5ClientUrl` changed — dropped the `/join` ending
 - `muteOnStart` default value changed to `true` - which helps now that `transparentListenOnly` is enabled by default too. See [PR 20848](https://github.com/bigbluebutton/bigbluebutton/issues/20848) for more info.
 - `insertDocumentSupportedProtocols` renamed to `fetchUrlSupportedProtocols`
 - `insertDocumentBlockedHosts` renamed to `fetchUrlBlockedExternalHosts`
+- `html5PluginSdkVersion` bumped to `0.0.105` (in BBB 3.0.36)
 
 #### Added
 - `pluginManifestFetchTimeout` added
@@ -480,6 +622,10 @@ Modified/added events
 - `pluginManifestCacheEnabled` added in BBB 3.0.27
 - `pluginManifestCacheDirectory` added in BBB 3.0.27
 - `pluginManifestCacheRefreshIntervalMinutes` added in BBB 3.0.27
+- `clientSettingsOverrideStrictValidation` added in BBB 3.0.30
+- `clientSettingsFilePath` added in BBB 3.0.30
+- `maxSharedNotesInitialContentUrlPayloadSize` added in BBB 3.0.33 — caps the size (in KiB, default `1024`) of the response fetched by `sharedNotesInitialContentJsonUrl` / `sharedNotesInitialContentMarkdownUrl`
+- `numPresentationDownloadThreads` added in BBB 3.0.33 — size of the bounded pool that downloads pre-uploaded presentations in the background (default `5`). See [Tune parallel downloads of pre-uploaded presentations](/administration/customize#tune-parallel-downloads-of-pre-uploaded-presentations)
 
 ### Removed support for POST requests on `join` endpoint and Content-Type headers are now required
 
@@ -487,7 +633,7 @@ In BigBlueButton 2.6.18/2.7.8 POST requests are no longer allowed for the `join`
 
 ### Changes in document formats we support
 
-We improved the documentation for which types of files we support when uploading presentations. Support for `.odi` and `.odc` was dropped. Support for `.svg`, `.odg` and `.webp` was officially added even though animated webp's are no longer animated after the image processing.
+We improved the documentation for which types of files we support when uploading presentations. Support for `.odi` and `.odc` was dropped. Support for `.odg` and `.webp` was officially added even though animated webp's are no longer animated after the image processing. Support for `.svg`, added at first, was removed again in BBB 3.0.19.
 
 ### We mirror the webcam preview by default now
 

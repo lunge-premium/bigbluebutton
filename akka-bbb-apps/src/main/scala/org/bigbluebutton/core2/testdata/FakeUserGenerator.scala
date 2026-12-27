@@ -81,6 +81,7 @@ object FakeUserGenerator {
       callingWith,
       callerName = user.name,
       callerNum = user.name,
+      role = user.role,
       "#ff6242",
       speechLocale = "",
       muted,
@@ -110,6 +111,7 @@ object FakeUserGenerator {
       callingWith,
       callerName = name,
       callerNum = name,
+      role = Roles.VIEWER_ROLE,
       "#ff6242",
       speechLocale = "",
       muted,
@@ -126,9 +128,17 @@ object FakeUserGenerator {
     )
   }
 
-  def createFakeWebcamStreamFor(userId: String, subscribers: Set[String]): WebcamStream = {
+  def createFakeWebcamStreamFor(userId: String, userName: String, subscribers: Set[String]): WebcamStream = {
     val streamId = RandomStringGenerator.randomAlphanumericString(10)
-    WebcamStream(streamId, userId, "camera", hasAudio = false, showAsContent = false, subscribers)
+    WebcamStream(
+      streamId = streamId,
+      userId = userId,
+      userName = userName,
+      contentType = "camera",
+      hasAudio = false,
+      showAsContent = false,
+      subscribers = subscribers
+    )
   }
 
 }
