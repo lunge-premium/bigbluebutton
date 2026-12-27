@@ -127,6 +127,8 @@ export async function exportHtmlToPdf(
     // Execute bash script for conversion
     const command = `${runnerScript} ${timeout} \
       wkhtmltopdf \
+          --disable-local-file-access \
+          --disable-javascript \
           --encoding utf-8 \
           --dpi 96 \
           --page-size A4 \

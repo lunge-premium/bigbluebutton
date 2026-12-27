@@ -139,7 +139,7 @@ No. Scalability improves a lot with mediasoup, but there are still a couple of b
 bbb-webrtc-sfu runs with CPUSchedulingPolicy=fifo. In systems without appropriate capabilities (SYS_NICE), the application will fail to start.
 The error can be verified in journalctl logs as 214/SETSCHEDULER.
 
-Similar to [bbb-html5](#bbb-html5-fails-to-start-with-a-setscheduler-error), you can override this by running
+You can override this by running
 
 ```
 mkdir /etc/systemd/system/bbb-webrtc-sfu.service.d
@@ -172,7 +172,15 @@ map $remote_addr $freeswitch_addr {
 }
 ```
 
-replacing the ip addresses `192.0.2.1` with the system's external IPV4 addresses, and replace `2001:db8::1` with the system's external IPV6 address. Next, edit the file `/etc/bigbluebutton/nginx/sip.nginx` to have the following:
+replacing the ip addresses `192.0.2.1` with the system's external IPV4 addresses, and replace `2001:db8::1` with the system's external IPV6 address.
+
+:::note
+`/etc/bigbluebutton/nginx/sip.nginx` (the `/ws` endpoint) is disabled by default
+(see [Legacy FreeSWITCH SIP-over-WebSocket endpoint](../administration/customize.md#legacy-freeswitch-sip-over-websocket-endpoint-ws)).
+These steps apply only where it has been reinstated.
+:::
+
+Next, edit the file `/etc/bigbluebutton/nginx/sip.nginx` to have the following:
 
 ```nginx
 proxy_pass https://$freeswitch_addr:7443;
@@ -710,7 +718,6 @@ This error occurs because the default systemd unit scripts for FreeSWITCH, bbb-h
 To get them working within an LXD container, follow the steps outlined in the following sections:
   - [FreeSWITCH fails to start with a SETSCHEDULER error](#freeswitch-fails-to-start-with-a-setscheduler-error)
   - [bbb-webrtc-sfu fails to start with a SETSCHEDULER error](#bbb-webrtc-sfu-fails-to-start-with-a-setscheduler-error)
-  - [bbb-html5 fails to start with a SETSCHEDULER error](#bbb-html5-fails-to-start-with-a-setscheduler-error)
 
 You can now run BigBlueButton within a LXD container.
 
