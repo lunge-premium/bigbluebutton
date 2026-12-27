@@ -41,7 +41,7 @@ public class PluginUtils {
     private static final String BBB_VERSION = "%%BBB_VERSION%%";
     private static final String BBB_MAIN_VERSION = "%%BBB_MAIN_VERSION%%";
     private static final String MEETING_ID = "%%MEETING_ID%%";
-    private static final Pattern METADATA_PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([\\w-]+)(?::([^}]*))?\\}");
+    private static final Pattern METADATA_PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([\\w-]{1,128})(?::([^}]{0,1024}))?\\}");
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final String CACHE_REFRESH_CONTEXT_ID = "plugin-cache-refresh";
     private static final long CACHE_MAX_IDLE_HOURS = 24L * 7L;
