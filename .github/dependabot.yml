@@ -1,0 +1,79 @@
+version: 2
+updates:
+  - package-ecosystem: "bundler"
+    directory: "/record-and-playback/core"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    ignore:
+      # Ubuntu 22.04 (jammy) ships Ruby 3.0.2; newer nokogiri/loofah/rubyzip require Ruby >= 3.1/3.3
+      - dependency-name: "nokogiri"
+        versions: [">= 1.17.0"]
+      - dependency-name: "loofah"
+        versions: [">= 2.24.0"]
+      - dependency-name: "rubyzip"
+        versions: [">= 3.0.0"]
+    groups:
+      ruby-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bigbluebutton-html5"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      html5-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-shared-notes-server"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      shared-notes-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-graphql-actions"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      graphql-actions-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-export-annotations"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      export-annotations-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-learning-dashboard"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      learning-dashboard-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/bbb-graphql-middleware"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      graphql-middleware-dependencies:
+        patterns:
+          - "*"
