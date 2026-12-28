@@ -1,0 +1,71 @@
+version: 2
+updates:
+  - package-ecosystem: "bundler"
+    directory: "/record-and-playback/core"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      ruby-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bigbluebutton-html5"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      html5-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-shared-notes-server"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      shared-notes-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-graphql-actions"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      graphql-actions-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-export-annotations"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      export-annotations-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/bbb-learning-dashboard"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      learning-dashboard-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/bbb-graphql-middleware"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      graphql-middleware-dependencies:
+        patterns:
+          - "*"
